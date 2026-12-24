@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<!-- SPDX-FileCopyrightText: 2026 rurbot contributors -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rurbot Repair</title>
+<style>
+  :root { --ink: #1d1f24; --soft: #5b6170; --line: #d9dce3; --bg: #f6f7f9; --card: #fff;
+          --ok: #2f7d4f; --warn: #a86400; --bad: #b3261e; --act: #2b4fb3; }
+  @media (prefers-color-scheme: dark) {
+    :root { --ink: #e8eaef; --soft: #a4aab8; --line: #343944; --bg: #15171c; --card: #1d2027;
+            --ok: #6cc28f; --warn: #e3a64b; --bad: #f08a80; --act: #8fa8ff; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Ubuntu, Cantarell, sans-serif; }
+  main { max-width: 46rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+  h1 { font-size: 1.6rem; margin: 0 0 .25rem; }
+  h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
+  p { margin: .25rem 0 .75rem; }
+  .sub { color: var(--soft); margin-bottom: 1.5rem; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+            padding: 1.1rem 1.25rem; margin: 0 0 1rem; }
+  .row { display: flex; gap: .6rem; align-items: baseline; padding: .3rem 0; border-top: 1px solid var(--line); }
+  .row:first-of-type { border-top: 0; }
+  .mark { width: 1.2rem; flex: none; font-weight: 700; }
+  .name { width: 10rem; flex: none; }
+  .detail { flex: 1; color: var(--soft); overflow-wrap: anywhere; }
+  .ok { color: var(--ok); } .warn { color: var(--warn); } .fail { color: var(--bad); }
+  button { font: inherit; padding: .45rem .9rem; border-radius: 7px; border: 1px solid var(--act);
+           background: var(--act); color: #fff; cursor: pointer; }
+  button.quiet { background: transparent; color: var(--act); }
+  button:disabled { opacity: .45; cursor: default; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid var(--act); outline-offset: 2px; }
+  label { display: block; margin: .6rem 0 .2rem; font-weight: 600; }
+  input, select { font: inherit; width: 100%; padding: .45rem .6rem; border: 1px solid var(--line);
+                  border-radius: 7px; background: var(--bg); color: var(--ink); }
+  .check { display: flex; gap: .5rem; align-items: flex-start; font-weight: 400; }
+  .check input { width: auto; margin-top: .3rem; }
+  .actions { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .9rem; }
+  .note { border-left: 4px solid var(--warn); padding: .5rem .8rem; background: var(--card); margin-bottom: 1rem; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 20rem; overflow: auto; font-size: .85rem;
+        background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: .6rem; margin: .6rem 0 0; }
+  .hint { color: var(--soft); font-size: .9rem; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">rurbot Repair</h1>
+  <p class="sub">Checks and fixes that work without the app and without the AI.</p>
+  <div id="appnote" class="note" hidden>The app is open. Close it before restoring, installing an update or
+    changing the AI service: those replace parts it is using.</div>
+  <div id="error" class="note" hidden></div>
+
+  <section id="jobbox" hidden aria-live="polite">
+    <h2 id="jobtitle"></h2>
+    <pre id="joboutput"></pre>
+  </section>
+
+  <section>
+    <h2>Health</h2>
+    <div id="checks"><p class="hint">Checking…</p></div>
+    <div class="actions">
+      <button class="quiet" data-run="check">Check everything again</button>
+      <button class="quiet" data-run="repair">Repair the installation</button>
+    </div>
+    <p class="hint">“Repair the installation” puts rurbot’s programs and settings back in order. Your memory,
+      notes and chats are not touched.</p>
+  </section>
+
+  <section id="ai">
+    <h2>AI service</h2>
+    <p id="aicurrent" class="hint"></p>
+    <label for="service">Service</label>
+    <select id="service"></select>
+    <p id="serviceblurb" class="hint"></p>
+    <div id="keybox">
+      <label for="aikey">Key</label>
+      <input id="aikey" type="password" autocomplete="off">
+      <p class="hint">Stays on this computer. <a id="keyurl" target="_blank" rel="noreferrer">Where to get a key</a></p>
+    </div>
+    <p id="signinhint" class="hint">After you press the button, a sign-in link and code appear above. Open the
+      link, enter the code, and come back.</p>
+    <label for="memory">Memory uses</label>
+    <select id="memory"></select>
+    <div id="memorykeybox" hidden>
+      <label for="memorykey">Key for the separate memory service</label>
+      <input id="memorykey" type="password" autocomplete="off">
+    </div>
+    <div id="memorymodelbox" hidden>
+      <label for="memorymodel">Memory model (required for a separate local service)</label>
+      <input id="memorymodel" autocomplete="off">
+    </div>
+    <p class="hint">Memory pulls facts out of your conversations. “None” stores them as they are; you can
+      pull facts out later.</p>
+    <label for="model">Model (optional)</label>
+    <input id="model" placeholder="leave empty for the tested default" autocomplete="off">
+    <div id="limitbox">
+      <label for="limit">The most to spend per month (US$)</label>
+      <input id="limit" inputmode="decimal" placeholder="10" autocomplete="off">
+      <p class="hint">For services that bill per use. rurbot adds up what your chats and memory cost and stops at this
+        amount until the next month. <button id="limitbtn" class="quiet">Change only the limit</button></p>
+      <label class="check"><input id="unlimited" type="checkbox"> Use it even if its price isn’t known</label>
+      <p class="hint">Then rurbot can’t limit the cost. Set a limit on the service’s own website.</p>
+    </div>
+    <div class="actions"><button id="setupbtn">Change the AI service</button></div>
+    <p class="hint">rurbot tests the new service before switching. If the test fails, the previous one stays.</p>
+  </section>
+
+  <section id="restore">
+    <h2>Bring back from a backup</h2>
+    <p class="hint">For a new computer, or to go back to your last backup. What is here now is moved aside,
+      not deleted.</p>
+    <label for="where">Where the backup is</label>
+    <input id="where" placeholder="/media/you/USB/rurbot-backup" autocomplete="off">
+    <label for="bkey">Backup recovery key</label>
+    <input id="bkey" type="password" autocomplete="off">
+    <p class="hint">It is in the file “rurbot-backup-recovery-key.txt” you saved when backups were set up.</p>
+    <label class="check"><input id="sure" type="checkbox"> Replace what is here with the backup</label>
+    <label class="check"><input id="partial" type="checkbox"> Bring back an incomplete backup</label>
+    <p class="hint">Only needed if rurbot says the backup is incomplete and you want what it holds. What is missing
+      stays as it is on this computer.</p>
+    <div class="actions"><button id="restorebtn">Bring it back</button></div>
+  </section>
+
+  <section>
+    <h2>Updates</h2>
+    <p id="updatetext"></p>
+    <div class="actions">
+      <button class="quiet" data-run="update-check">Look for an update</button>
+      <button id="applybtn" data-run="update-apply" hidden>Install the update</button>
+      <button class="quiet" data-run="rollback">Go back to before the last update</button>
+    </div>
+  </section>
+
+  <div class="actions">
+    <button id="openapp">Open the app</button>
+    <button id="close" class="quiet">Close Repair</button>
+  </div>
+</main>
+<script>
+"use strict";
+const TOKEN = "{{CSRF}}";
+const $ = id => document.getElementById(id);
+const MARK = { ok: "✓", warn: "!", fail: "✗" };
+const FIX = { "memory-start": "Start memory", backup: "Back up now", snapshot: "Save a snapshot",
+              repair: "Repair", restore: "Bring back from a backup", setup: "Change the AI service" };
+let data = null, timer = null;
+
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "class") e.className = v; else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null) e.append(k);
+  return e;
+}
+
+function showError(text) { const n = $("error"); n.textContent = text || ""; n.hidden = !text; }
+
+async function api(path, body) {
+  const opt = body === undefined ? {} : { method: "POST", body: JSON.stringify(body),
+    headers: { "Content-Type": "application/json", "X-Rurbot-Token": TOKEN } };
+  const r = await fetch(path, opt);
+  const j = await r.json().catch(() => ({ error: "rurbot Repair stopped. Open it again from the menu." }));
+  if (!r.ok || j.error) throw new Error(j.error || r.statusText);
+  return j;
+}
+
+function busy(on) { document.querySelectorAll("button").forEach(b => { if (b.id !== "close") b.disabled = on; }); }
+
+function showJob(j) {
+  if (!j || !j.action) { $("jobbox").hidden = true; return; }
+  $("jobbox").hidden = false;
+  $("jobtitle").textContent = j.state === "running" ? j.label + "…"
+    : j.label + (j.state === "done" ? ": done" : ": didn’t work" + (j.message ? " (" + j.message + ")" : ""));
+  $("joboutput").textContent = (j.output || "").trim().split("\n").slice(-40).join("\n");
+  busy(j.state === "running");
+  if (j.state === "running" && !timer) timer = setInterval(follow, 1500);
+}
+
+async function follow() {
+  try {
+    const j = await api("/api/job");
+    showJob(j);
+    if (j.state !== "running") { clearInterval(timer); timer = null; load(); }
+  } catch (e) { showError(e.message); }
+}
+
+async function run(action, arg, key, extra, memory_key) {
+  showError("");
+  try { showJob(await api("/api/start", { action, arg: arg || "", key: key || "", extra: extra || {}, memory_key }));
+        window.scrollTo({ top: 0, behavior: "smooth" }); }
+  catch (e) { showError(e.message); }
+}
+
+function render() {
+  document.title = data.name + " Repair";
+  $("title").textContent = data.name + " Repair";
+  $("appnote").hidden = !data.app_open;
+  const box = $("checks"); box.replaceChildren();
+  for (const c of data.checks) {
+    const fix = c.fix && FIX[c.fix] ? el("button", { class: "quiet", onclick: () => {
+      if (c.fix === "setup") $("ai").scrollIntoView({ behavior: "smooth" });
+      else if (c.fix === "restore") $("restore").scrollIntoView({ behavior: "smooth" });
+      else run(c.fix);
+    } }, FIX[c.fix]) : null;
+    box.append(el("div", { class: "row" }, el("span", { class: "mark " + c.status }, MARK[c.status]),
+      el("span", { class: "name" }, c.name), el("span", { class: "detail" }, c.detail), fix));
+  }
+  const sv = $("service");
+  if (!sv.options.length) {
+    for (const s of data.services) sv.append(el("option", { value: s.id }, s.label));
+    const mem = $("memory");
+    mem.append(el("option", { value: "" }), el("option", { value: "none" }, "none"));
+    for (const s of data.services.filter(s => s.memory_allowed)) mem.append(el("option", { value: s.id }, s.label));
+    if (data.ai.provider) sv.value = data.ai.provider;
+    $("limit").value = data.ai.limit || "";
+  }
+  const currentMemory = data.services.find(s => s.id === data.ai.memory)?.label || data.ai.memory;
+  $("memory").options[0].text = currentMemory ? "Keep current: " + currentMemory : "the same service, when allowed";
+  serviceChanged();
+  const cur = data.services.find(s => s.id === data.ai.provider);
+  $("aicurrent").textContent = data.ai.provider ? "Now: " + (cur ? cur.label : data.ai.provider)
+    + (data.ai.model ? " (" + data.ai.model + ")" : "") + (currentMemory ? "; memory: " + currentMemory : "")
+    : "No AI service is chosen yet.";
+  $("updatetext").textContent = data.update.available
+    ? `Version ${data.update.version} (${data.update.commit.slice(0, 12)}) is ready. rurbot saves a way back first.`
+    : "No update is waiting.";
+  $("applybtn").hidden = !data.update.available;
+  showJob(data.job);
+}
+
+function serviceChanged() {
+  const s = data.services.find(x => x.id === $("service").value) || {};
+  $("serviceblurb").textContent = s.blurb || "";
+  $("keybox").hidden = !s.needs_key;
+  const choice = $("memory").value;
+  const mem = data.services.find(x => x.id === (choice || data.ai.memory)) || {};
+  const separate = choice && mem.id && mem.id !== s.id;
+  $("memorykeybox").hidden = !(separate && mem.needs_key);
+  $("memorymodelbox").hidden = !separate;
+  $("limitbox").hidden = !s.metered && !mem.metered;
+  $("signinhint").hidden = s.signin !== "device";
+  const a = $("keyurl"); a.hidden = !s.key_url; if (s.key_url) a.href = s.key_url;
+}
+
+async function load() {
+  try { data = await api("/api/overview"); render(); showError(""); }
+  catch (e) { showError(e.message); }
+}
+
+document.querySelectorAll("[data-run]").forEach(b => b.addEventListener("click", () => {
+  const action = b.dataset.run;
+  run(action, action === "update-apply" ? data.update.commit : action === "rollback" ? data.update.point : "");
+}));
+$("service").addEventListener("change", () => { $("aikey").value = ""; serviceChanged(); });
+$("memory").addEventListener("change", () => { $("memorykey").value = $("memorymodel").value = ""; serviceChanged(); });
+$("limitbtn").addEventListener("click", () => {
+  if (!$("limit").value.trim()) { showError("Type the most to spend per month first."); return; }
+  run("limit", $("limit").value.trim());
+});
+$("setupbtn").addEventListener("click", () => {
+  const s = data.services.find(x => x.id === $("service").value) || {};
+  if (s.needs_key && !$("aikey").value.trim()) { showError("Paste the key for " + s.label + " first."); return; }
+  if (!$("limitbox").hidden && !$("limit").value.trim() && !$("unlimited").checked) {
+    showError("Type the most to spend per month first."); return;
+  }
+  const memoryKey = $("memorykeybox").hidden ? "" : $("memorykey").value.trim();
+  if (!$("memorykeybox").hidden && !memoryKey) { showError("Paste the separate memory key first."); return; }
+  const memory = $("memory").value;
+  if (memory === "chatgpt" && s.id !== memory) { showError("Sign in to ChatGPT as the chat service first."); return; }
+  run("setup", s.id, s.needs_key ? $("aikey").value.trim() : "", { model: $("model").value.trim(), memory,
+    memory_model: $("memorymodelbox").hidden ? "" : $("memorymodel").value.trim(),
+    limit: $("limitbox").hidden ? "" : $("limit").value.trim(),
+    unlimited: !$("limitbox").hidden && $("unlimited").checked ? "1" : "" }, memoryKey);
+  $("aikey").value = $("memorykey").value = "";
+  $("unlimited").checked = false;
+});
+$("restorebtn").addEventListener("click", () => {
+  if (!$("sure").checked) { showError("Tick “Replace what is here with the backup” first."); return; }
+  run("restore", $("where").value.trim(), $("bkey").value, $("partial").checked ? { partial: "1" } : {});
+  $("bkey").value = ""; $("sure").checked = false; $("partial").checked = false;
+});
+$("openapp").addEventListener("click", async () => {
+  showError(""); $("openapp").disabled = true;
+  $("openapp").textContent = "Opening… (the first time, your assistant prepares its hello: up to a minute)";
+  try { const r = await api("/api/open-app", {});
+        if (!r.opened) showError(r.how === "slow" ? "The app is taking long to start. It may still appear."
+          : r.how === "sandbox" ? "The app needs your password once to turn on its security sandbox. Try again."
+          : r.how === "terminal" ? "This computer has no app installed or no screen."
+          : "The app didn’t start. Try “Repair the installation”, then open it again."); }
+  catch (e) { showError(e.message); }
+  $("openapp").disabled = false; $("openapp").textContent = "Open the app"; load();
+});
+$("close").addEventListener("click", async () => {
+  try { await api("/api/close", {}); } catch (e) { /* already closed */ }
+  document.body.replaceChildren(el("main", {}, el("p", {}, "rurbot Repair is closed. You can close this tab.")));
+});
+load();
+</script>
+</body>
+</html>

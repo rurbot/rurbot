@@ -1,0 +1,361 @@
+# SPDX-FileCopyrightText: 2026 rurbot contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""A pack puts back exactly what it changed, keeps what the user changed since, and a
+background install always ends as installed or failed with the reason, never stuck as "installing"."""
+
+import json
+import os
+import sys
+import types
+
+import pytest
+import yaml
+
+from rurbot import hermes, packs, selfmanage as sm, state as state_mod
+from rurbot.paths import Paths
+from rurbot.proc import RurbotError
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    paths = Paths(tmp_path / ".rurbot")
+    paths.hermes_home.mkdir(parents=True)
+    (paths.hermes_home / "config.yaml").write_text("web:\n  search_backend: firecrawl\nstt:\n  provider: openai\n")
+    state_mod.save(paths.state_file, state_mod.load(paths.state_file))
+
+    def fake_hermes(p, *args, **kw):  # Hermes' own `config set/unset`, on the real file
+        f = p.hermes_home / "config.yaml"
+        cfg = yaml.safe_load(f.read_text()) or {}
+        verb, key = args[1], args[2]
+        *parents, leaf = key.split(".")
+        cur = cfg
+        for part in parents:
+            cur = cur.setdefault(part, {})
+        if verb == "set":
+            cur[leaf] = yaml.safe_load(args[3])
+        else:
+            cur.pop(leaf, None)
+        f.write_text(yaml.safe_dump(cfg))
+    monkeypatch.setattr(hermes, "hermes", fake_hermes)
+    return paths
+
+
+@pytest.fixture
+def fakepack(monkeypatch):
+    """A pack that changes two existing settings and adds a new one, and on removal writes fixed defaults
+    (what the real search and voice packs do)."""
+    m = types.ModuleType("fakepack")
+    m.NAME, m.SUMMARY, m.SIZE, m.PLATFORMS, m.REQUIRES = "fake", "test", "0", {"linux", "macos", "windows"}, []
+    m.install = lambda p, st: [hermes.config_set(p, "web.search_backend", "searxng"),
+                               hermes.config_set(p, "stt.provider", "local"),
+                               hermes.config_set(p, "web.extract_backend", "native")]
+    m.verify = lambda p, st: (True, "ok")
+    m.remove = lambda p, st: [hermes.config_set(p, "web.search_backend", ""), hermes.config_set(p, "stt.provider", "local")]
+    real = packs.load
+    monkeypatch.setattr(packs, "load", lambda n: m if n == "fake" else real(n))
+    monkeypatch.setitem(packs.MODULES, "fake", "fake")
+    return m
+
+
+def _cfg(paths):
+    return yaml.safe_load((paths.hermes_home / "config.yaml").read_text())
+
+
+def test_removing_a_pack_puts_back_what_was_there(home, fakepack):
+    st = state_mod.load(home.state_file)
+    assert packs.install(home, st, "fake")
+    assert _cfg(home)["web"]["search_backend"] == "searxng"
+    packs.remove(home, state_mod.load(home.state_file), "fake")
+    cfg = _cfg(home)
+    assert cfg["web"]["search_backend"] == "firecrawl"  # the user's own choice, not ""
+    assert cfg["stt"]["provider"] == "openai"
+    assert "extract_backend" not in cfg["web"]  # a setting the pack added is taken away again
+    assert "fake" not in (state_mod.load(home.state_file)["packs"].get("settings") or {})
+
+
+def test_a_setting_the_user_changed_after_installing_is_kept(home, fakepack):
+    packs.install(home, state_mod.load(home.state_file), "fake")
+    hermes.config_set(home, "stt.provider", "groq")  # the user's later choice
+    packs.remove(home, state_mod.load(home.state_file), "fake")
+    cfg = _cfg(home)
+    assert cfg["stt"]["provider"] == "groq"  # kept, although the pack's removal wrote "local"
+    assert cfg["web"]["search_backend"] == "firecrawl"
+
+
+def test_reinstalling_keeps_the_original_value(home, fakepack):
+    packs.install(home, state_mod.load(home.state_file), "fake")
+    packs.install(home, state_mod.load(home.state_file), "fake")  # a repair or a second request
+    packs.remove(home, state_mod.load(home.state_file), "fake")
+    assert _cfg(home)["web"]["search_backend"] == "firecrawl"
+
+
+def test_a_failed_install_does_not_stay_installing(home, fakepack, monkeypatch):
+    monkeypatch.setattr(sm, "change", lambda paths, summary, fn, **kw: fn(state_mod.load(paths.state_file)))
+    fakepack.verify = lambda p, st: (False, "the search engine didn't answer")
+    sm._status_note(home, "packs_installing", {"names": ["fake"], "pid": os.getpid()})
+    with pytest.raises(RurbotError):
+        sm.pack_add(home, ["fake"])
+    s = sm.status(home)
+    assert "packs_installing" not in s
+    assert s["packs_last"]["ok"] is False and "didn't answer" in s["packs_last"]["reason"]
+
+
+def test_a_background_install_that_died_is_reported(home):
+    import subprocess
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait()
+    sm._status_note(home, "packs_installing", {"names": ["voice"], "pid": gone.pid, "log": "/tmp/x.log"})
+    s = sm.status(home)
+    assert "packs_installing" not in s
+    assert s["packs_last"]["ok"] is False and "stopped before it finished" in s["packs_last"]["reason"]
+    assert json.loads((home.home / "state" / "self-status.json").read_text())["packs_last"]["names"] == ["voice"]
+
+
+def _always_on(home, monkeypatch, linger_before):
+    import subprocess
+    from rurbot.packs import always_on
+    calls = []
+
+    def run(cmd, **kw):
+        calls.append(cmd[1])
+        out = f"Linger={'yes' if linger_before else 'no'}" if cmd[1] == "show-user" else ""
+        return subprocess.CompletedProcess(cmd, 0, out, "")
+
+    class Mgr:
+        backend = "systemd"
+
+        def __init__(self, p):
+            pass
+
+        def install(self, spec, start):
+            calls.append("service-install")
+
+        def uninstall(self, name):
+            calls.append("service-uninstall")
+
+        def start(self, name):
+            calls.append("service-restart")
+
+        def is_running(self, name):
+            return True
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(always_on, "ServiceManager", Mgr)
+    monkeypatch.setattr(hermes, "env", lambda p: {"OPENCODE_GO_API_KEY": "old-key"})
+    return always_on, calls
+
+
+def test_always_on_turns_off_keep_running_only_if_it_turned_it_on(home, monkeypatch):
+    always_on, calls = _always_on(home, monkeypatch, linger_before=False)
+    st = state_mod.load(home.state_file)
+    always_on.install(home, st)
+    always_on.remove(home, st)
+    assert "enable-linger" in calls and "disable-linger" in calls
+    always_on, calls = _always_on(home, monkeypatch, linger_before=True)  # the user had it on already
+    st = state_mod.load(home.state_file)
+    always_on.install(home, st)
+    always_on.remove(home, st)
+    assert "enable-linger" not in calls and "disable-linger" not in calls
+
+
+def test_always_on_follows_a_new_ai_key(home, monkeypatch):
+    from rurbot import runner, setup
+    always_on, calls = _always_on(home, monkeypatch, linger_before=True)
+    st = state_mod.load(home.state_file)
+    always_on.install(home, st)
+    st["packs"]["installed"] = ["always-on"]
+    monkeypatch.setattr(hermes, "env", lambda p: {"OPENCODE_GO_API_KEY": "new-key"})
+    setup._refresh_dependents(home, st)
+    assert runner.read_env_file(home.secrets / "gateway.env")["OPENCODE_GO_API_KEY"] == "new-key"
+    assert "service-restart" in calls
+
+
+def test_browser_check_explains_missing_system_libraries(home, monkeypatch, tmp_path):
+    import subprocess
+    from rurbot.packs import _common, browser
+    monkeypatch.setattr(hermes, "_hermes_py", lambda p, code, timeout=0: json.dumps(
+        {"ok": False, "text": "libglib-2.0.so.0: cannot open shared object file"}))
+    monkeypatch.setattr(_common, "hermes_tool", lambda p, n: tmp_path / "chrome")
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(
+        a, 0, "\tlibglib-2.0.so.0 => not found\n\tlibc.so.6 => /lib/libc.so.6\n", ""))
+    good, detail = browser.verify(home, {})
+    assert not good and "libglib-2.0.so.0" in detail and "sudo apt install libnss3" in detail
+    assert "hermes tools" not in detail  # Hermes' own advice names a command rurbot users don't have
+
+
+def test_browser_check_reads_the_title_line_only():
+    from rurbot.packs import browser
+    assert browser.page_read('{"output": "<p>x</p>\\nTITLE=\U0001f434 BROWSER-OK\\n"}')  # Hermes' marked tab
+    assert browser.page_read("TITLE=BROWSER-OK\n")
+    assert not browser.page_read("new_tab('data:text/html,<title>BROWSER-OK</title>') TITLE=None")  # code echo
+
+
+def test_search_check_needs_real_results(home, monkeypatch):
+    from rurbot.packs import search
+    monkeypatch.setattr(hermes, "_hermes_py", lambda p, code, timeout=0: json.dumps(
+        {"ok": True, "n": 0, "first": "", "error": ""}))
+    good, detail = search.verify(home, {})
+    assert not good and "found nothing" in detail
+    monkeypatch.setattr(hermes, "_hermes_py", lambda p, code, timeout=0: json.dumps(
+        {"ok": True, "n": 3, "first": "https://kernel.org", "error": ""}))
+    good, detail = search.verify(home, {})
+    assert good and "found 3 results" in detail
+
+
+def test_an_install_killed_halfway_is_taken_back_on_the_next_change(home, fakepack, monkeypatch, capsys):
+    """The process dies after the pack changed a setting: the next change runs the pack's own removal and puts
+    the user's setting back (the recording was saved as it happened, not only at the end)."""
+    from rurbot import datarepo
+    monkeypatch.setattr(datarepo, "is_repo", lambda p: False)
+    monkeypatch.setattr(sm, "_quick_check", lambda s: None)
+    removed = []
+    real_remove = fakepack.remove
+    fakepack.remove = lambda p, st: (removed.append(True), real_remove(p, st))
+
+    def dies(p, st):
+        hermes.config_set(p, "web.search_backend", "searxng")
+        raise SystemExit("killed")  # stands in for the process being killed: nothing after this line runs
+    fakepack.install = dies
+    cid = sm._new_id()
+    tx = sm._begin(home, cid, "add the fake pack", undo={"pack_remove": "fake"})
+    with pytest.raises(SystemExit):
+        packs.install(home, state_mod.load(home.state_file), "fake")
+    assert _cfg(home)["web"]["search_backend"] == "searxng"
+    assert tx  # the journal stays behind, as when the process dies
+    sm._recover_interrupted(home)
+    assert removed and _cfg(home)["web"]["search_backend"] == "firecrawl"
+    assert "taken away again" in capsys.readouterr().err
+
+
+def test_keys_a_pack_wrote_are_taken_out_or_put_back_without_storing_them(home, fakepack):
+    from rurbot import runner
+    env = home.hermes_home / ".env"
+    runner.write_env_file(env, {"SEARXNG_URL": "http://my-own-searx:8080", "OTHER": "x"})
+    fakepack.install = lambda p, st: hermes.write_env_values(p, {"SEARXNG_URL": "http://127.0.0.1:8888",
+                                                                "VOICE_TOOLS_OPENAI_KEY": "secret-123"})
+    fakepack.remove = lambda p, st: None
+    packs.install(home, state_mod.load(home.state_file), "fake")
+    assert "secret-123" not in home.state_file.read_text() and "my-own-searx" not in home.state_file.read_text()
+    packs.remove(home, state_mod.load(home.state_file), "fake")
+    cur = runner.read_env_file(env)
+    assert cur == {"SEARXNG_URL": "http://my-own-searx:8080", "OTHER": "x"}  # the user's own, back; the new one gone
+    assert not list(home.secrets.glob("pack-before-*"))  # the private copy is gone with the pack
+
+
+def test_a_second_background_install_waits_for_the_first(home, monkeypatch):
+    sm._status_note(home, "packs_installing", {"names": ["voice"], "pid": os.getpid()})
+    started = []
+    monkeypatch.setattr(sm.subprocess, "Popen", lambda *a, **k: started.append(a))
+    msg = sm.pack_add(home, ["search"], background=True)
+    assert "voice is still installing" in msg and not started
+    assert sm._status_notes(home)["packs_installing"]["names"] == ["voice"]
+
+
+def test_overlapping_requests_install_a_pack_once_and_keep_the_other_note(home, fakepack, monkeypatch):
+    calls = []
+    fakepack.install = lambda p, st: calls.append("install")
+    # this request waited while another added the same pack: by its turn the pack is already there
+    def change(paths, summary, fn, **kw):
+        st = state_mod.load(paths.state_file)
+        st["packs"]["installed"] = ["fake"]
+        fn(st)
+    monkeypatch.setattr(sm, "change", change)
+    sm._status_note(home, "packs_installing", {"names": ["voice"], "pid": 999999999})
+    sm.pack_add(home, ["fake"])
+    assert calls == []
+    assert sm._status_notes(home)["packs_installing"]["names"] == ["voice"]  # not ours to clear
+
+
+def test_skill_check_asks_hermes_not_the_disk(home, monkeypatch):
+    from rurbot.packs import _common, sysadmin
+    monkeypatch.setattr(hermes, "_hermes_py", lambda p, code, timeout=90: json.dumps(
+        {"linux-admin": "ok", "windows-admin": "ok", "ssh-inventory": "not listed"}))
+    hermes.config_set(home, "approvals.smart_policy", sysadmin.POLICY)
+    good, detail = sysadmin.verify(home, state_mod.load(home.state_file))
+    assert not good and "2 of 3" in detail and "ssh-inventory not listed" in detail
+    monkeypatch.setattr(hermes, "_hermes_py", lambda p, code, timeout=90: "")
+    assert _common.skills_loadable(home, ["x"]) == ([], "x not checked")
+
+
+def test_evolve_check_says_when_the_ai_service_cannot_run_it(home, monkeypatch):
+    from rurbot import providers
+    from rurbot.packs import evolve
+    monkeypatch.setattr(evolve, "run", lambda *a, **k: types.SimpleNamespace(returncode=0, stdout="--skill", stderr=""))
+    monkeypatch.setattr(evolve, "venv", lambda p, n: "py")
+    st = state_mod.load(home.state_file)
+    good, detail = evolve.verify(home, st)
+    assert not good and "no AI service" in detail
+    agents_only = next(p for p in providers.PROVIDERS.values() if p.agents_only)
+    st["model"].update(provider=agents_only.id, model="m")
+    good, detail = evolve.verify(home, st)
+    assert not good and "may only be called directly" in detail
+
+
+def test_a_pack_whose_dependency_fails_is_not_installed(home, fakepack, monkeypatch):
+    dep = types.ModuleType("dep")
+    dep.NAME, dep.SUMMARY, dep.SIZE, dep.PLATFORMS, dep.REQUIRES = "dep", "t", "0", fakepack.PLATFORMS, []
+    dep.install = lambda p, st: None
+    dep.verify = lambda p, st: (False, "the voice server didn't start")
+    ran = []
+    fakepack.REQUIRES = ["dep"]
+    fakepack.install = lambda p, st: ran.append("fake")
+    real = packs.load
+    monkeypatch.setattr(packs, "load", lambda n: dep if n == "dep" else real(n))
+    st = state_mod.load(home.state_file)
+    assert packs.install(home, st, "fake") is False
+    assert ran == [] and packs.installed(state_mod.load(home.state_file)) == []
+    assert "didn't start" in st["packs"]["last_check"]  # the reason is the dependency's
+
+
+def test_a_pack_that_fails_its_check_takes_its_files_away(home, fakepack, monkeypatch):
+    """`self pack add` says everything was put back: that has to include the pack's own downloads."""
+    from rurbot import datarepo
+    monkeypatch.setattr(datarepo, "is_repo", lambda p: False)
+    files = home.packs / "fake" / "venv"
+
+    def install(p, st):
+        files.mkdir(parents=True)
+        hermes.config_set(p, "web.search_backend", "searxng")
+    fakepack.install = install
+    fakepack.verify = lambda p, st: (False, "no AI service is chosen yet")
+    fakepack.remove = lambda p, st: __import__("shutil").rmtree(home.packs / "fake")
+    with pytest.raises(RurbotError, match="everything it changed was put back"):
+        sm.pack_add(home, ["fake"])
+    assert not files.exists()
+    assert _cfg(home)["web"]["search_backend"] == "firecrawl"
+    assert "fake" not in packs.installed(state_mod.load(home.state_file))
+
+
+def test_a_needed_pack_is_added_as_its_own_change(home, fakepack, monkeypatch):
+    dep = types.ModuleType("dep")
+    dep.NAME, dep.SUMMARY, dep.SIZE, dep.PLATFORMS, dep.REQUIRES = "dep", "t", "0", fakepack.PLATFORMS, []
+    dep.install, dep.verify, dep.remove = (lambda p, st: None), (lambda p, st: (True, "ok")), (lambda p, st: None)
+    fakepack.REQUIRES = ["dep"]
+    fakepack.verify = lambda p, st: (False, "broken")
+    real = packs.load
+    monkeypatch.setattr(packs, "load", lambda n: dep if n == "dep" else real(n))
+    monkeypatch.setitem(packs.MODULES, "dep", "dep")
+    summaries = []
+
+    def change(paths, summary, fn, **kw):
+        summaries.append(summary)
+        st = state_mod.load(paths.state_file)
+        fn(st)
+    monkeypatch.setattr(sm, "change", change)
+    with pytest.raises(RurbotError):
+        sm.pack_add(home, ["fake"])
+    assert summaries == ["add the dep pack", "add the fake pack"]
+    assert packs.installed(state_mod.load(home.state_file)) == ["dep"]  # the failure doesn't undo what it needed
+
+
+def test_an_update_gives_installed_packs_the_new_instructions(home):
+    from rurbot import packs
+    from rurbot.packs import _common
+    st = state_mod.load(home.state_file)
+    st["packs"]["installed"] = ["sysadmin"]
+    _common.write_skill(home, "sysadmin", "linux-admin", "old")
+    packs.refresh_skills(home, st)
+    base = home.home / "skills-packs"
+    assert "locked space" in (base / "sysadmin/linux-admin/SKILL.md").read_text()
+    assert not (base / "coding").exists()

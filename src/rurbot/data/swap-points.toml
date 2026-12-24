@@ -1,0 +1,48 @@
+# Every replaceable part of rurbot, what is in use now, and how a replacement is judged.
+# The component-scout skill re-researches these; proposals go to data/proposals/components/.
+# A candidate is adopted only after `rurbot sandbox <bundle>` passes conformance AND the user approves.
+
+[agent_loop]
+current = "Hermes Agent (NousResearch/hermes-agent)"
+plan_b = "DeepSeek Harness (dsh) — revisit 2027 when it leaves developer preview"
+must = ["memory provider interface or MCP memory", "approval gate for dangerous commands", "skills (Agent Skills standard)", "Linux, Windows 11, Apple-Silicon macOS", "official non-interactive installer"]
+rejected = ["OpenClaw (CVE-2026-22172 CVSS 9.9, malware in skill hub)"]
+
+[memory_engine]
+current = "Hindsight (vectorize-io/hindsight), slim ONNX build"
+must = ["runs locally without Docker", "export/import of all data without LLM re-extraction", "per-bank policy (missions, directives, secret redaction)", "MCP or HTTP API", "multilingual embeddings"]
+
+[context_engine]
+current = "Hermes built-in compressor"
+watch = ["LCM / hermes-lcm (lossless context management)"]
+revisit_trigger = "users report lost details after compaction, or sessions routinely exceed 32K tokens"
+
+[embeddings]
+current = "intfloat/multilingual-e5-small (ONNX, local)"
+must = ["local", "multilingual", "CPU-friendly"]
+
+[speech_to_text]
+current = "NVIDIA Parakeet TDT 0.6B v3 via sherpa-onnx (voice pack)"
+must = ["local", "CPU real-time", "English + European languages"]
+
+[text_to_speech]
+current = "Kokoro (English) via sherpa-onnx; Piper voices for language packs"
+must = ["local", "natural English voice", "streaming-friendly latency"]
+
+[web_search]
+current = "Hermes web tools (backend chosen by the search pack)"
+
+[browser_automation]
+current = "Hermes browser tools + managed Chromium"
+
+[computer_use]
+current = "cua-driver via Hermes"
+
+[coding_agent]
+current = "OpenCode CLI in git worktrees (coding pack)"
+
+[backup]
+current = "restic 0.20"
+
+[secret_scanning]
+current = "gitleaks 8.30 + rurbot redaction gate + Hindsight Memory Defense"

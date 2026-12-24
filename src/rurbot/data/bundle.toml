@@ -1,0 +1,71 @@
+# rurbot release bundle: every upstream component pinned to a tested version.
+# A rurbot release is a bundle that passed the conformance suite.
+
+[bundle]
+id = "2026.12.20-1"
+
+[uv]
+version = "0.14.0"
+
+[hermes]
+tag = "v1.0.8"
+commit = "a6a705983d77be85fa50121eb5f7768f4f6c321d"
+install_sh = "https://raw.githubusercontent.com/NousResearch/hermes-agent/{commit}/scripts/install.sh"
+install_ps1 = "https://raw.githubusercontent.com/NousResearch/hermes-agent/{commit}/scripts/install.ps1"
+install_sh_sha256 = "4ce214a9ab9b862c1c950f2fa7fc5cb7d8da4e62fae82e3f775e82ce8ed0265c"
+install_ps1_sha256 = "7fb084a41f4cae4cbe215204815178b5ebac12482643c7105d1bc43c1439bcec"
+memory_plugin = "hindsight"
+# The catalog's reviewed pin for hindsight 2.0.0 in Hermes v1.0.8; installed with --ref so Hermes never moves it unattended.
+memory_plugin_ref = "0aca9f80ec87237756c445ac27bf9e5affdc67fe"
+
+[hindsight]
+version = "1.3.3"
+package = "hindsight-api-slim[local-onnx,embedded-db]"
+python = "3.12"
+
+[tools.gitleaks]
+version = "8.30.1"
+
+[tools.gitleaks.assets.linux-x86_64]
+url = "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz"
+sha256 = "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+member = "gitleaks"
+
+[tools.gitleaks.assets.linux-arm64]
+url = "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_arm64.tar.gz"
+sha256 = "e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080"
+member = "gitleaks"
+
+[tools.gitleaks.assets.darwin-arm64]
+url = "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_darwin_arm64.tar.gz"
+sha256 = "b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5"
+member = "gitleaks"
+
+[tools.gitleaks.assets.windows-x86_64]
+url = "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_windows_x64.zip"
+sha256 = "d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e"
+member = "gitleaks.exe"
+
+[tools.restic]
+version = "0.20.0"
+
+[tools.restic.assets.linux-x86_64]
+url = "https://github.com/restic/restic/releases/download/v0.20.0/restic_0.20.0_linux_amd64.bz2"
+sha256 = "0ccd9fa7885074a24603b051e01bf9bd8b5e45d6a1791e9d9887e9e9372107f7"
+
+[tools.restic.assets.linux-arm64]
+url = "https://github.com/restic/restic/releases/download/v0.20.0/restic_0.20.0_linux_arm64.bz2"
+sha256 = "1188daded239bccb5952a01d2ad33e77a0d3dc34f9d9fc1e7fdda618d44938ef"
+
+[tools.restic.assets.darwin-arm64]
+url = "https://github.com/restic/restic/releases/download/v0.20.0/restic_0.20.0_darwin_arm64.bz2"
+sha256 = "0962c515acd9fb6937a658e9d8505200f72a6a0c6a2d334c0290b8002377dfb7"
+
+[tools.restic.assets.windows-x86_64]
+url = "https://github.com/restic/restic/releases/download/v0.20.0/restic_0.20.0_windows_amd64.zip"
+sha256 = "bba9061c3dce081701ab353ec8cb73a78be73b71a538aad560f2d1067602b7fe"
+member = "restic_0.20.0_windows_amd64.exe"
+
+[desktop.linux-x86_64]
+url = "https://github.com/rurbot/rurbot/releases/download/v0.1.0-alpha.2/rurbot-desktop-a6a705983d77-linux-x86_64.tar.gz"
+sha256 = "0d9376633e62633db17c6ac9b88b4c8af204d345293b611f3da01eba3970fa90"

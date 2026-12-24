@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: 2026 rurbot contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Something doesn't work
+description: Report a bug in rurbot
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security problems: please don't report them here, see SECURITY.md.
+        Before pasting logs, check them for anything private (names, addresses, keys).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen again
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `rurbot --version` and `rurbot doctor`
+      render: text
+  - type: input
+    id: system
+    attributes:
+      label: Linux distribution and version

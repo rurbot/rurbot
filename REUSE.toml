@@ -1,0 +1,18 @@
+# Licensing for files that can't carry an SPDX header (data, images, docs, lock files).
+# Source files carry their own header. Check with: reuse lint   (https://reuse.software)
+version = 1
+SPDX-PackageName = "rurbot"
+SPDX-PackageSupplier = "rurbot contributors"
+
+[[annotations]]
+path = "**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 rurbot contributors"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# The logo and terminal art: free artwork; the name and logo as marks are covered by TRADEMARKS.md
+[[annotations]]
+path = "src/rurbot/data/brand/**"
+precedence = "override"
+SPDX-FileCopyrightText = "2026 rurbot contributors"
+SPDX-License-Identifier = "CC-BY-SA-4.0"

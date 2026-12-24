@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: 2026 rurbot contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: ci
+on:
+  push:
+    branches: [main, stable]
+    tags: ['v*']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.14.0"
+      - name: lock file matches pyproject.toml
+        run: uv lock --check
+      - name: whitespace and conflict markers
+        run: git -c core.whitespace=-blank-at-eof diff --check "$(git hash-object -t tree /dev/null)" HEAD
+      - name: unit tests
+        run: uv run --python 3.12 pytest -q tests/unit
+      - name: lint
+        run: uvx ruff check .
+      - name: licensing (REUSE)
+        run: uvx reuse lint
+      - name: installer syntax
+        run: bash -n install/install.sh
+  release-check:
+    if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/stable'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: ready to release
+        run: python3 tools/check-release.py

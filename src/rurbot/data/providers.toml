@@ -1,0 +1,211 @@
+# AI services rurbot can set up for you. The installer's single question is "which one?".
+#
+# group      subscription (sign in with an account) | key (paste an API key) | local (this computer)
+# hermes     Hermes' provider id (`hermes auth`, `model.provider`)
+# signin     key | device (Hermes device-code sign-in) | none
+# hindsight  Hindsight's provider id for memory extraction; "" = memory needs another service
+# hs_signin  "" | chatgpt (memory signs in separately: `hindsight-admin chatgpt login`)
+# memory_allowed  false when the service's terms don't allow a memory engine to use it
+# opencode   OpenCode's built-in provider id; "" = OpenAI-compatible route through base_url
+# litellm    LiteLLM prefix for the self-improvement pack
+# agent_model / memory_model  tested defaults; checked against Hermes' live model list at setup,
+#            falling back to the first name that matches agent_prefer / memory_prefer.
+# order      position in the beginner list (lower first)
+
+[chatgpt]
+label = "ChatGPT (Plus, Pro or Business plan)"
+group = "subscription"
+blurb = "Use the ChatGPT plan you already pay for. No extra cost."
+hermes = "openai-codex"
+signin = "device"
+hindsight = "chatgpt"
+hs_signin = "chatgpt"
+agent_model = "gpt-6-sol"
+memory_model = ""
+agent_prefer = ["sol", "gpt-6", "gpt-5"]
+memory_prefer = ["luna", "mini", "nano"]
+opencode = "openai"
+opencode_signin = "chatgpt"
+litellm = ""
+order = 1
+
+[anthropic]
+label = "Claude (Anthropic API key)"
+group = "key"
+blurb = "Anthropic's Claude models. Pay as you go."
+hermes = "anthropic"
+signin = "key"
+key_env = "ANTHROPIC_API_KEY"
+key_url = "https://console.anthropic.com/settings/keys"
+key_check = "anthropic"
+base_url = "https://api.anthropic.com/v1"
+hindsight = "anthropic"
+agent_model = "claude-sonnet-5-5"
+memory_model = "claude-haiku-5-5"
+agent_prefer = ["sonnet"]
+memory_prefer = ["haiku"]
+opencode = "anthropic"
+litellm = "anthropic"
+order = 2
+
+[openai]
+label = "OpenAI (API key)"
+group = "key"
+blurb = "OpenAI's GPT models. Pay as you go."
+hermes = "openai-api"
+signin = "key"
+key_env = "OPENAI_API_KEY"
+key_url = "https://platform.openai.com/api-keys"
+base_url = "https://api.openai.com/v1"
+hindsight = "openai"
+agent_model = ""
+memory_model = ""
+agent_prefer = ["sol", "gpt-6", "gpt-5"]
+memory_prefer = ["luna", "mini", "nano"]
+opencode = "openai"
+litellm = "openai"
+order = 3
+
+[gemini]
+label = "Google Gemini (API key)"
+group = "key"
+blurb = "Google's Gemini models. Has a free tier to start with."
+hermes = "gemini"
+signin = "key"
+key_env = "GEMINI_API_KEY"
+key_url = "https://aistudio.google.com/apikey"
+key_check = "gemini"
+base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+hindsight = "gemini"
+agent_model = ""
+memory_model = ""
+agent_prefer = ["pro", "flash"]
+memory_prefer = ["flash-lite", "flash"]
+opencode = "google"
+litellm = "gemini"
+order = 4
+
+[openrouter]
+label = "OpenRouter (one key, hundreds of models)"
+group = "key"
+blurb = "One account for models from every company. Pay as you go."
+hermes = "openrouter"
+signin = "key"
+key_env = "OPENROUTER_API_KEY"
+key_url = "https://openrouter.ai/keys"
+base_url = "https://openrouter.ai/api/v1"
+hindsight = "openrouter"
+agent_model = ""
+memory_model = ""
+agent_prefer = ["anthropic/claude-sonnet", "openai/gpt-6", "google/gemini"]
+memory_prefer = ["deepseek/deepseek-v4.1-flash", "deepseek/deepseek-flash", "google/gemini-flash", "anthropic/claude-haiku"]
+opencode = "openrouter"
+litellm = "openrouter"
+order = 5
+
+[deepseek]
+label = "DeepSeek (API key)"
+group = "key"
+blurb = "Very low cost, strong models."
+hermes = "deepseek"
+signin = "key"
+key_env = "DEEPSEEK_API_KEY"
+key_url = "https://platform.deepseek.com/api_keys"
+base_url = "https://api.deepseek.com/v1"
+hindsight = "deepseek"
+agent_model = ""
+memory_model = ""
+agent_prefer = ["pro", "chat"]
+memory_prefer = ["flash", "chat"]
+opencode = "deepseek"
+litellm = "deepseek"
+order = 6
+
+[xai]
+label = "xAI Grok (API key)"
+group = "key"
+blurb = "xAI's Grok models. Pay as you go."
+hermes = "xai"
+signin = "key"
+key_env = "XAI_API_KEY"
+key_url = "https://console.x.ai"
+base_url = "https://api.x.ai/v1"
+hindsight = "openai"
+agent_model = ""
+memory_model = ""
+agent_prefer = ["grok-4.6", "grok-4"]
+memory_prefer = ["non-reasoning", "mini", "fast"]
+opencode = "xai"
+litellm = "xai"
+order = 7
+
+[opencode-go]
+label = "OpenCode Go (subscription key)"
+group = "key"
+blurb = "Low-cost monthly plan for open models. Memory needs a second service or a local model."
+hermes = "opencode-go"
+signin = "key"
+key_env = "OPENCODE_GO_API_KEY"
+key_url = "https://opencode.ai/auth"
+base_url = "https://opencode.ai/zen/go/v1"
+hindsight = "opencode-go"
+memory_allowed = false
+memory_note = "OpenCode Go's terms allow memory tools only on its decision and embedding models, not chat models."
+agents_only = true
+agent_model = "deepseek-v4.1-flash"
+memory_model = ""
+agent_prefer = ["deepseek", "kimi"]
+memory_prefer = []
+opencode = ""
+litellm = ""
+order = 8
+
+[ollama]
+label = "Ollama on this computer (free, private, needs a strong computer)"
+group = "local"
+blurb = "Runs models on your own computer. Free and fully private; quality depends on your hardware."
+hermes = "custom"
+signin = "none"
+base_url = "http://127.0.0.1:11434/v1"
+hindsight = "ollama"
+local = true
+agent_model = ""
+memory_model = ""
+agent_prefer = ["qwen", "llama", "gemma", "mistral"]
+memory_prefer = ["qwen", "llama", "gemma"]
+opencode = ""
+litellm = ""
+order = 20
+
+[lmstudio]
+label = "LM Studio on this computer"
+group = "local"
+blurb = "Runs models in LM Studio on your own computer."
+hermes = "lmstudio"
+signin = "none"
+base_url = "http://127.0.0.1:1234/v1"
+hindsight = "lmstudio"
+local = true
+agent_model = ""
+memory_model = ""
+agent_prefer = []
+memory_prefer = []
+opencode = ""
+litellm = ""
+order = 21
+
+[custom]
+label = "Any OpenAI-compatible service (advanced)"
+group = "advanced"
+blurb = "A base URL and a key for any OpenAI-compatible endpoint."
+hermes = "custom"
+signin = "key"
+key_env = "RURBOT_CUSTOM_API_KEY"
+hindsight = "openai"
+agent_model = ""
+memory_model = ""
+agent_prefer = []
+memory_prefer = []
+opencode = ""
+litellm = ""
+order = 90

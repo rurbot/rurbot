@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: 2026 rurbot contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security problem privately
+    url: https://github.com/rurbot/rurbot/security/advisories/new
+    about: Please don't report security problems in public issues.

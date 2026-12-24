@@ -1,0 +1,5 @@
+name: rurbot
+version: "1.0"
+description: "rurbot: asks you before risky self-changes, and guides the first conversation"
+provides_hooks:
+  - pre_tool_call

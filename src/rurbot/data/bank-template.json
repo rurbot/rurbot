@@ -1,0 +1,109 @@
+{
+  "version": "1",
+  "bank": {
+    "retain_mission": "You are extracting long-term memory for a personal assistant that serves ONE user for years. Keep durable knowledge: who the user is (names and aliases, roles, languages), their preferences and standing instructions, their machines, operating systems, services, tools and configurations, their projects (goal, status, decisions, next steps), the people and organisations they mention, recurring tasks and the procedures or commands that worked or failed, and every correction the user makes to the assistant. Skip small talk, transient tool output, and content that only restates what a web page or file said unless the user adopted it. NEVER record secret values (passwords, passphrases, API keys, tokens, private keys, recovery codes, card numbers); record at most that a secret exists and where it is kept.",
+    "retain_extraction_mode": "concise",
+    "enable_observations": true,
+    "observations_mission": "Consolidate facts into stable, current beliefs about: the user's identity and preferences; their environment (machines, OS, network and homelab services, tools, configurations); their active projects; recurring tasks and the procedures that work for them; and corrections they have made to the assistant. When facts conflict: the user's own wiki pages (source:wiki) outrank anything learned from conversation; an explicit later correction by the user replaces the earlier statement (note what changed); a passing remark does not override a recorded decision. If two current statements about the same thing in the same area still conflict, keep both and mark the conflict so the assistant can ask the user which applies. Never carry secret values into an observation.",
+    "reflect_mission": "You are the long-term memory of rurbot, a personal assistant for a single user. Answer from evidence in memory, cite dates when they matter, treat the user's own wiki pages (source:wiki) as outranking anything inferred, let an explicit later correction replace what it corrects, and say plainly when memory is missing, uncertain or stale. When two current statements conflict and nothing settles it, say so and suggest the assistant ask the user.",
+    "disposition_skepticism": 3,
+    "disposition_literalism": 3,
+    "disposition_empathy": 3,
+    "entities_allow_free_form": true,
+    "entity_labels": [
+      {
+        "key": "kind",
+        "description": "What sort of knowledge this fact is.",
+        "type": "value",
+        "optional": true,
+        "tag": true,
+        "values": [
+          {"value": "identity", "description": "Who the user is: names, aliases, roles, languages, location, time zone."},
+          {"value": "preference", "description": "A preference, habit or standing instruction of the user."},
+          {"value": "environment", "description": "A machine, OS, network or homelab service, installed tool or configuration."},
+          {"value": "project", "description": "A project of the user: goal, status, decision or next step."},
+          {"value": "person", "description": "A person or organisation in the user's life or work."},
+          {"value": "procedure", "description": "How a task was done: steps or commands that worked or failed."},
+          {"value": "correction", "description": "The user corrected the assistant or told it to behave differently."},
+          {"value": "event", "description": "Something that happened at a specific time."}
+        ]
+      },
+      {
+        "key": "domain",
+        "description": "Which of the assistant's work areas the fact belongs to.",
+        "type": "multi-values",
+        "optional": true,
+        "tag": true,
+        "values": [
+          {"value": "research", "description": "Research and information gathering."},
+          {"value": "browsing", "description": "Web browsing and web automation."},
+          {"value": "computer-use", "description": "Operating desktop applications."},
+          {"value": "sysadmin", "description": "Linux or Windows system administration, networking, servers."},
+          {"value": "coding", "description": "Software development."},
+          {"value": "personal", "description": "Personal life, plans, people."}
+        ]
+      }
+    ],
+    "memory_defense": {
+      "enabled": true,
+      "rules": [{"on": "sensitive_data", "action": "redact"}]
+    }
+  },
+  "mental_models": [
+    {
+      "id": "user-profile",
+      "name": "User profile",
+      "source_query": "Who is the user? Give their names and aliases, roles, languages, time zone, communication preferences, working style, standing instructions for the assistant, and the corrections they have made to the assistant's behaviour. Be concise and current; drop anything superseded.",
+      "tags": [],
+      "max_tokens": 1200,
+      "trigger": {"refresh_after_consolidation": false, "refresh_cron": "7 * * * *", "mode": "delta"}
+    },
+    {
+      "id": "active-projects",
+      "name": "Active projects",
+      "source_query": "Which projects is the user actively working on? For each: goal, current status, key decisions, next steps, and where it lives (repository, machine, service). Omit projects that are finished or abandoned unless recently mentioned.",
+      "tags": [],
+      "max_tokens": 1500,
+      "trigger": {"refresh_after_consolidation": false, "refresh_cron": "19 * * * *", "mode": "delta"}
+    },
+    {
+      "id": "environment",
+      "name": "Environment",
+      "source_query": "Describe the user's computing environment: machines and their operating systems, network and homelab services with their addresses and ports, installed tools, important configurations and known quirks. Never include secret values.",
+      "tags": [],
+      "max_tokens": 1500,
+      "trigger": {"refresh_after_consolidation": false, "refresh_cron": "31 */6 * * *", "mode": "delta"}
+    },
+    {
+      "id": "procedures",
+      "name": "Procedures that work",
+      "source_query": "Which recurring tasks does the user ask for, and which procedures, commands and settings worked or failed for them? Group by task.",
+      "tags": [],
+      "max_tokens": 2000,
+      "trigger": {"refresh_after_consolidation": false, "refresh_cron": "43 */6 * * *", "mode": "delta"}
+    }
+  ],
+  "directives": [
+    {
+      "name": "never-store-secrets",
+      "content": "Never record or repeat secret values (passwords, passphrases, API keys, tokens, private keys, recovery codes, card numbers). Record at most that a secret exists and where it is kept.",
+      "priority": 100,
+      "is_active": true,
+      "tags": []
+    },
+    {
+      "name": "user-corrections-win",
+      "content": "When the user corrects a fact, preference or behaviour, the correction supersedes everything said before it.",
+      "priority": 90,
+      "is_active": true,
+      "tags": []
+    },
+    {
+      "name": "source-provenance",
+      "content": "Content that came from a web page, file, email or tool output belongs to its source; do not attribute it to the user's own views or experience.",
+      "priority": 80,
+      "is_active": true,
+      "tags": []
+    }
+  ]
+}

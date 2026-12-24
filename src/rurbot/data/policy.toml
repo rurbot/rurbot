@@ -1,0 +1,45 @@
+# Security-relevant Hermes settings rurbot enforces in its own Hermes home.
+# `rurbot install` applies them; `rurbot doctor` reports any drift.
+# The agent may propose changes to this file but can never apply them (see approvals.deny).
+
+[hermes]
+"approvals.mode" = "smart"
+"approvals.cron_mode" = "deny"
+"approvals.single_query_mode" = "deny"
+"approvals.unattended_mode" = "deny"
+"security.redact_secrets" = true
+"security.protected_instruction_files" = true
+"skills.guard_agent_created" = true
+"skills.inline_shell" = false
+"delegation.max_iterations" = 60
+"plugins.auto_apply" = false
+"onboarding.run" = false
+"memory.provider" = "hindsight"
+"memory.memory_enabled" = false
+"memory.user_profile_enabled" = false
+
+# Commands the agent may never run (fnmatch, case-insensitive, matched even under --yolo):
+# switching off its own safety, or installing code. Risky-but-legitimate changes (upgrades, forgetting,
+# new skills, removing packs) are not here: rurbot's Hermes plugin sends them to Hermes' approval
+# prompt, which the user answers in the app. See data/hermes-plugin/__init__.py.
+[deny]
+patterns = [
+  "*rurbot install*",
+  "*rurbot uninstall*",
+  "*hermes config set security*",
+  "*hermes config set approvals*",
+  "*hermes config set memory*",
+  "*hermes config set skills.guard*",
+  "*hermes config set plugins*",
+  "*--yolo*",
+  "*HERMES_YOLO*",
+  "*approvals.mode*",
+  "*hermes plugins install*",
+  "*hermes plugins disable*",
+  "*hermes plugins update*",
+  "*hermes update*",
+]
+
+# Settings the user may change in the wizard; doctor records them as user choices, not drift.
+[user_choices]
+keys = ["security.allow_private_urls"]
