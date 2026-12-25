@@ -416,6 +416,23 @@ def test_extract_needs_a_memory_service(home):
         ops.extract_stored(home, st, _FakeHS([]))
 
 
+@pytest.mark.parametrize("chat, address, uses", [("opencode-go", "", "opencode-go"), ("deepseek", "", "none"),
+                                                 ("opencode-go", "https://elsewhere.example/v1", "none")])
+def test_memory_starts_even_when_its_key_is_gone(home, capsys, chat, address, uses):
+    """0.1.0a2 deleted the memory key for OpenCode Go but kept the choice, so after going back to it the next update
+    started the memory server without a key and waited 15 minutes for it."""
+    st = _st(provider=chat, model="m")
+    st["memory"].update(llm_provider="opencode-go", llm_model="deepseek-v4.1-flash", llm_base_url=address)
+    home.hermes_home.mkdir(parents=True, exist_ok=True)
+    (home.hermes_home / ".env").write_text("OPENCODE_GO_API_KEY=chat-key\n")
+    server.configure(home, st)
+    env = server.read_env(home)
+    assert env["HINDSIGHT_API_LLM_PROVIDER"] == st["memory"]["llm_provider"] == uses
+    assert env.get("HINDSIGHT_API_LLM_API_KEY", "") == ("chat-key" if uses != "none" else "")  # never to another address
+    assert bool(st["memory"].get("unextracted_since")) == (uses == "none")
+    assert ("rurbot setup --memory-provider" in "".join(capsys.readouterr())) == (uses == "none")
+
+
 def test_storing_without_extraction_is_noted(home, monkeypatch):
     st = _st(provider="opencode-go", model="m")
     st["memory"]["llm_provider"] = "none"

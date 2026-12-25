@@ -401,6 +401,7 @@ after `rurbot`: for `rurbot self status` pass ["self", "status"]. These commands
   `rurbot self skill accept <name> --contents <code>` (the code from the list) turns on exactly that version.
 - `rurbot self update check` / `rurbot self update apply --commit <full commit from check>`; `rurbot self backup set <folder>`;
   `rurbot self backup key-saved` once the user saved their backup recovery key (never read that file).
+- `rurbot memory extract --yes` pulls facts out of conversations stored while memory had no AI service.
 - When the user asks for a backup (before a trip, after important work), run `rurbot backup now`: nothing is
   stopped, so the chat continues. If they want it at another time every day, set backup.time instead.
 - Forgetting isn't available in this version (matching words can't tell people with similar names apart). If the
@@ -458,7 +459,7 @@ def prompt_section(_session_info=None) -> str:
         how = ("Tell the user once, briefly, then run `rurbot self update apply --commit <full commit>` if they agree."
                if up.get("policy", "ask") != "notify" else
                "Mention it once, briefly; the user said they will ask when they want it.")
-        parts.append("## Upgrade available\n" + str(up["pending"])[:1200] + "\n" + how)
+        parts.append("## Upgrade available\n" + how + "\n" + str(up["pending"])[:1200])  # a long note is cut, not `how`
     return "\n\n".join(parts)[:SECTION_MAX]
 
 

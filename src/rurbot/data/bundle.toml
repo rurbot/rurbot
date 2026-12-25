@@ -67,6 +67,6 @@ sha256 = "bba9061c3dce081701ab353ec8cb73a78be73b71a538aad560f2d1067602b7fe"
 member = "restic_0.20.0_windows_amd64.exe"
 
 [desktop.linux-x86_64]
-url = "https://github.com/rurbot/rurbot/releases/download/v0.1.0-alpha.3/rurbot-desktop-a6a705983d77-linux-x86_64.tar.gz"
-sha256 = "8a94305acdef443a9de55a6d1c7eca88f5b2aa4c92e2f3fb516870cf62b962e7"
+url = "https://github.com/rurbot/rurbot/releases/download/v0.1.0-alpha.4/rurbot-desktop-a6a705983d77-linux-x86_64.tar.gz"
+sha256 = "a0b24f272c8000d48f530695ed26c327fa860a7a2a29ee3bf876ae6c69298370"
 

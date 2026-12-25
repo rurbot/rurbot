@@ -175,3 +175,22 @@ def test_a_missing_browser_does_not_put_the_link_in_a_log(tmp_path):
     cp = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30,
                         env={**os.environ, "BROWSER": str(opener)})
     assert cp.stdout.split() == ["before", "after"] and "SECRET" not in cp.stdout + cp.stderr
+
+
+@pytest.mark.parametrize("quits", [True, False])
+def test_an_open_app_is_restarted_not_only_shown(srv, monkeypatch, quits):
+    """"Open the app" only brought the open one to the front, so after an update the old version went on running."""
+    from rurbot import desktop
+    head = {"Cookie": login(srv), "Origin": f"http://127.0.0.1:{srv.port}", "X-Rurbot-Token": srv.csrf}
+    st = state_mod.load(srv.paths.state_file)
+    st["model"]["provider"] = "opencode-go"
+    state_mod.save(srv.paths.state_file, st)
+    done = []
+    monkeypatch.setattr(desktop, "quit_app", lambda p: done.append("quit") or quits)
+    monkeypatch.setattr(desktop, "open_first_conversation", lambda p, st: done.append("open") or "ready")
+    code, _, body = req(srv, "POST", "/api/open-app", head, {"restart": True})
+    assert done == (["quit", "open"] if quits else ["quit"])
+    assert (b"still open" in body) is not quits and (code == 200) is quits
+    done.clear()
+    req(srv, "POST", "/api/open-app", head, {})
+    assert done == ["open"]

@@ -18,7 +18,7 @@ from typing import Any
 from .. import providers, runner
 from ..hindsight import Hindsight
 from ..paths import Paths
-from ..proc import RurbotError, ok, run, step
+from ..proc import RurbotError, ok, run, step, warn
 from ..service import ServiceManager, ServiceSpec
 from . import dbpass
 
@@ -153,16 +153,33 @@ def tenant_key(paths: Paths) -> str:
     return read_env(paths).get("HINDSIGHT_API_TENANT_API_KEY", "")
 
 
+def _missing_key(paths: Paths, state: dict[str, Any]) -> str:
+    """The memory server doesn't start without its service's key (0.1.0a2 deleted it for OpenCode Go). Use the chat's
+    key for the same service at the same address; without one, memory goes on without an AI and says so."""
+    p, m, chat = memory_route(state)[0], state["memory"], state["model"]
+    if p is None or p.signin != "key" or p.local or p.id == "custom":
+        return ""
+    if p.id == chat.get("provider") and (m.get("llm_base_url") or "") in ("", chat.get("base_url") or ""):
+        key = runner.read_env_file(paths.hermes_home / ".env").get(p.key_env, "")
+        if key:
+            return key
+    warn(f"memory has no key for {p.label}, so it keeps conversations without pulling facts out of them. Choose its "
+         f"service again with `rurbot setup --memory-provider {p.id}`")
+    m.update(llm_provider="none", llm_model="", llm_base_url="")
+    return ""
+
+
 def configure(paths: Paths, state: dict[str, Any], llm_api_key: str | None = None) -> bool:
     """Write hindsight.env (0600). Keeps the tenant key, and the LLM key unless one is given ('' drops it).
 
     Returns True when the file changed, i.e. a running server must restart to use it."""
+    old = read_env(paths)
+    key = llm_api_key if llm_api_key is not None else old.get("HINDSIGHT_API_LLM_API_KEY", "")
+    key = key or _missing_key(paths, state)
     if memory_route(state)[0] is None and not state["memory"].get("unextracted_since"):
         # from now on memories are stored as they are; `rurbot memory extract` processes them once a service is set
         from datetime import datetime, timezone
         state["memory"]["unextracted_since"] = datetime.now(timezone.utc).isoformat()
-    old = read_env(paths)
-    key = llm_api_key if llm_api_key is not None else old.get("HINDSIGHT_API_LLM_API_KEY", "")
     tkey = old.get("HINDSIGHT_API_TENANT_API_KEY") or secrets.token_hex(24)
     new = build_env(paths, state, key, tkey)
     if key and memory_route(state)[0] is None and chosen_route(state)[0] is not None:

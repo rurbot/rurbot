@@ -177,3 +177,19 @@ def test_a_missing_app_is_a_failure_on_a_desktop_where_one_exists(paths, monkeyp
     monkeypatch.setattr(desktop, "_source", lambda b, c: None)  # no app for this system: chatting in a terminal
     app = next(c for c in doctor.checks(paths, st) if c.name == "desktop app")
     assert app.status == "warn"
+
+
+@pytest.mark.parametrize("listens", [True, False])
+def test_the_app_is_asked_to_quit_never_forced(paths, monkeypatch, listens):
+    """It may be asking the user whether to stop an answer it is still writing."""
+    code = "import time" if listens else "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN)"
+    p = subprocess.Popen([sys.executable, "-c", code + "; print('up', flush=True); time.sleep(30)"], stdout=subprocess.PIPE)
+    try:
+        p.stdout.readline()
+        monkeypatch.setattr(desktop, "_main_pids", lambda paths: [p.pid] if p.poll() is None else [])
+        assert desktop.quit_app(paths, timeout=2) is listens
+        assert (p.poll() is None) is not listens
+        assert desktop.quit_app(paths, timeout=0) is listens  # nothing open: nothing to do
+    finally:
+        p.kill()
+        p.wait()

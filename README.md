@@ -15,7 +15,7 @@ rurbot is a thin layer over open-source parts:
 - [Hindsight](https://github.com/vectorize-io/hindsight): long-term memory.
 - A memory folder you own: plain text files with their history in git.
 
-> **Early test version (0.1.0a3), Linux only.** Try it with data you can afford to lose, and don't rely on it as
+> **Early test version (0.1.0a4), Linux only.** Try it with data you can afford to lose, and don't rely on it as
 > your only copy of anything. Reviews before this release found ways to lose data and incomplete recovery. The ones
 > we know of are fixed or the feature is switched off, but there may be more. This version was tested in fresh
 > containers; on a physical computer it has had one user so far (see [Known limits](#known-limits)).
@@ -88,8 +88,8 @@ its chat models. If OpenCode ever objects, choose another service for the memory
 Just talk to it: "Call me Alex", "add the voice pack", "always answer briefly", "undo that".
 
 After the install you don't need a terminal for upkeep. **rurbot Repair** in the menu works without the app and
-without the AI: it checks and fixes the installation, changes the AI service, restores a backup, installs updates
-and goes back from one. In a chat, `/rurbot` shows the status without using the AI. The desktop app also has a
+without the AI: it checks and fixes the installation, changes the AI service, restores a backup, installs updates,
+goes back from one, and opens or restarts the app. In a chat, `/rurbot` shows the status without using the AI. The desktop app also has a
 **Health & backup** page.
 
 ```text
@@ -127,7 +127,7 @@ in the conversation.
 |---|---|---|
 | `search` | Web search without a search account, or your own SearXNG (`RURBOT_SEARXNG_URL`) | containers, real searches |
 | `browser` | A browser the assistant uses for web pages | containers |
-| `voice` | Speech recognition (25 languages) and an English voice, both on your computer | containers, no microphone |
+| `voice` | Speech recognition (25 languages) and an English voice, both on your computer | containers, simulated microphone |
 | `lang-bg` | Bulgarian voice; needs `voice` | containers, no microphone |
 | `coding` | A coding worker (OpenCode) in separate git worktrees, under the same folder lock | containers, one AI service |
 | `sysadmin` | Help with looking after computers: it checks what it can read, and gives you the exact commands for the rest (`sudo`, services, logs, SSH) | containers, install check |

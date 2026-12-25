@@ -151,6 +151,9 @@ def make_handler(s: Session):
                     st = state_mod.load(s.paths.state_file)
                     if not (st.get("model") or {}).get("provider"):
                         return self._json({"error": "choose the AI service first (above)"}, 400)
+                    if body.get("restart") is True and not desktop.quit_app(s.paths):
+                        return self._json({"error": "The app is still open. If it asks whether to stop its work, answer "
+                                           "there, then try again."}, 400)
                     how = desktop.open_first_conversation(s.paths, st)  # starts the first conversation if due
                     return self._json({"opened": how in ("ready", "handed"), "how": how})
                 if path == "/api/close":

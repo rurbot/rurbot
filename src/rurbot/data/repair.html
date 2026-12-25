@@ -52,7 +52,7 @@
   <h1 id="title">rurbot Repair</h1>
   <p class="sub">Checks and fixes that work without the app and without the AI.</p>
   <div id="appnote" class="note" hidden>The app is open. Close it before restoring, installing an update or
-    changing the AI service: those replace parts it is using.</div>
+    changing the AI service: those replace parts it is using. If you already did, choose “Restart the app” below.</div>
   <div id="error" class="note" hidden></div>
 
   <section id="jobbox" hidden aria-live="polite">
@@ -148,7 +148,7 @@ const $ = id => document.getElementById(id);
 const MARK = { ok: "✓", warn: "!", fail: "✗" };
 const FIX = { "memory-start": "Start memory", backup: "Back up now", snapshot: "Save a snapshot",
               repair: "Repair", restore: "Bring back from a backup", setup: "Change the AI service" };
-let data = null, timer = null;
+let data = null, timer = null, opening = false;
 
 function el(tag, attrs, ...kids) {
   const e = document.createElement(tag);
@@ -202,6 +202,7 @@ function render() {
   document.title = data.name + " Repair";
   $("title").textContent = data.name + " Repair";
   $("appnote").hidden = !data.app_open;
+  if (!opening) $("openapp").textContent = data.app_open ? "Restart the app" : "Open the app";
   const box = $("checks"); box.replaceChildren();
   for (const c of data.checks) {
     const fix = c.fix && FIX[c.fix] ? el("button", { class: "quiet", onclick: () => {
@@ -287,15 +288,20 @@ $("restorebtn").addEventListener("click", () => {
   $("bkey").value = ""; $("sure").checked = false; $("partial").checked = false;
 });
 $("openapp").addEventListener("click", async () => {
-  showError(""); $("openapp").disabled = true;
-  $("openapp").textContent = "Opening… (the first time, your assistant prepares its hello: up to a minute)";
-  try { const r = await api("/api/open-app", {});
-        if (!r.opened) showError(r.how === "slow" ? "The app is taking long to start. It may still appear."
+  const restart = data.app_open;
+  let problem = "";
+  showError(""); $("openapp").disabled = opening = true;
+  $("openapp").textContent = restart ? "Restarting…"
+    : "Opening… (the first time, your assistant prepares its hello: up to a minute)";
+  try { const r = await api("/api/open-app", { restart });
+        if (!r.opened) problem = r.how === "slow" ? "The app is taking long to start. It may still appear."
           : r.how === "sandbox" ? "The app needs your password once to turn on its security sandbox. Try again."
           : r.how === "terminal" ? "This computer has no app installed or no screen."
-          : "The app didn’t start. Try “Repair the installation”, then open it again."); }
-  catch (e) { showError(e.message); }
-  $("openapp").disabled = false; $("openapp").textContent = "Open the app"; load();
+          : "The app didn’t start. Try “Repair the installation”, then open it again."; }
+  catch (e) { problem = e.message; }
+  $("openapp").disabled = opening = false;
+  await load();
+  if (problem) showError(problem);  // load() clears the message box
 });
 $("close").addEventListener("click", async () => {
   try { await api("/api/close", {}); } catch (e) { /* already closed */ }

@@ -403,6 +403,15 @@ def test_uninstall_stops_programs_running_from_rurbots_folders(tmp_path, monkeyp
         helper.kill()
 
 
+def test_the_guide_covers_waiting_conversations_and_a_long_update_note(monkeypatch):
+    """Asked to extract facts, the assistant had to guess the command; a long list of changes cut off "ask first"."""
+    plug = _plugin()
+    monkeypatch.setattr(plug, "_state", lambda: {"upgrades": {"pending": "changes: " + "x" * 3000}})
+    text = plug.prompt_section()
+    assert "rurbot memory extract --yes" in text
+    assert "if they agree" in text and len(text) <= plug.SECTION_MAX
+
+
 def test_memory_model_setting_says_when_it_cannot_do_anything(tmp_path, monkeypatch):
     """It used to answer "done" while memory had no AI service, or for a model nobody offers."""
     from rurbot import datarepo, selfmanage as sm, state as state_mod
@@ -412,6 +421,7 @@ def test_memory_model_setting_says_when_it_cannot_do_anything(tmp_path, monkeypa
     paths = Paths(tmp_path / ".rurbot")
     paths.hermes_home.mkdir(parents=True)
     (paths.hermes_home / "config.yaml").write_text("model:\n  provider: opencode-go\n")
+    (paths.hermes_home / ".env").write_text("OPENCODE_GO_API_KEY=k\n")
     monkeypatch.setattr(datarepo, "is_repo", lambda p: False)
     monkeypatch.setattr("rurbot.spending.refresh", lambda p, st: state_mod.save(p.state_file, st))
     monkeypatch.setattr(server, "ensure_running", lambda *a, **k: None)

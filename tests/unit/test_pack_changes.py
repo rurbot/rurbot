@@ -476,3 +476,58 @@ def test_an_update_repairs_the_page_reader_of_an_installed_search_pack(home, mon
     st["packs"]["installed"] = ["search"]
     packs.refresh_installed(home, st)
     assert _cfg(home)["web"]["extract_backend"] == "tavily"
+
+
+def _voice_as_in_a3(home, base="http://127.0.0.1:18890/v1"):
+    """What 0.1.0a3 set up: rurbot's own key under the name Hermes reads as an OpenAI key."""
+    from rurbot import runner
+    from rurbot.packs import voice
+    voice.root(home).mkdir(parents=True)
+    voice.save_config(home, {"api_key": "local-key"})
+    for k in ("stt", "tts"):
+        hermes.config_set(home, f"{k}.provider", "openai")
+        hermes.config_set(home, f"{k}.openai.base_url", base)
+    runner.write_env_file(home.hermes_home / ".env", {"VOICE_TOOLS_OPENAI_KEY": "local-key", "OTHER": "x"})
+    st = state_mod.load(home.state_file)
+    st["packs"]["installed"] = ["voice"]
+    st["voice"] = {"port": 18890}
+    return st
+
+
+def test_an_update_makes_an_installed_voice_pack_listen_locally(home):
+    """0.1.0a3: Hermes sent "not-needed" to rurbot's speech server (401), and voice chat took rurbot's key for an
+    OpenAI key and called OpenAI."""
+    from rurbot import runner
+    from rurbot.packs import voice
+    st = _voice_as_in_a3(home)
+    packs.refresh_installed(home, st)
+    cfg, env = _cfg(home), runner.read_env_file(home.hermes_home / ".env")
+    assert env == {voice.KEY: "local-key", "OTHER": "x"}
+    assert cfg["stt"]["openai"]["api_key"] == cfg["tts"]["openai"]["api_key"] == "${%s}" % voice.KEY
+    assert cfg["voice"]["voice_chat_mode"] == "chained" and cfg["voice"]["client_direct"] is False
+    assert cfg["voice"]["streaming_stt"] in ("off", False)
+    assert "local-key" not in home.state_file.read_text() + (home.hermes_home / "config.yaml").read_text()
+
+
+def test_an_update_leaves_the_users_own_voice_choices(home):
+    from rurbot import runner
+    st = _voice_as_in_a3(home, base="https://api.openai.com/v1")
+    runner.write_env_file(home.hermes_home / ".env", {"VOICE_TOOLS_OPENAI_KEY": "the-users-own"})
+    hermes.config_set(home, "voice.voice_chat_mode", "gpt-live")
+    packs.refresh_installed(home, st)
+    cfg = _cfg(home)
+    assert runner.read_env_file(home.hermes_home / ".env")["VOICE_TOOLS_OPENAI_KEY"] == "the-users-own"
+    assert "api_key" not in cfg["stt"]["openai"] and cfg["voice"]["voice_chat_mode"] == "gpt-live"
+
+
+def test_the_voice_check_listens_through_hermes(home, monkeypatch):
+    """Asking rurbot's own server directly passed while Hermes couldn't use it."""
+    from rurbot.packs import voice
+    monkeypatch.setattr(voice, "roundtrip", lambda st, text: ("Hello, this is your assistant, 3 PM", 1.0, 0.1))
+    monkeypatch.setattr(voice, "speak", lambda st, text: b"RIFF")
+    said = {"error": "OpenAI STT error (HTTP 401): missing or wrong key"}
+    monkeypatch.setattr(hermes, "_hermes_py", lambda p, code, timeout=0: json.dumps(said))
+    good, detail = voice.verify(home, {})
+    assert not good and "HTTP 401" in detail
+    said = {"text": "Hello, this is your assistant"}
+    assert voice.verify(home, {})[0]

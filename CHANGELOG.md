@@ -4,6 +4,19 @@ SPDX-License-Identifier: GPL-3.0-or-later
 -->
 # Changelog
 
+## 0.1.0a4
+
+Released on 25 December 2026.
+
+- Dictation and voice chat work with the voice pack, on your computer and without an OpenAI key. Before, the assistant
+  could speak but not listen, and voice chat tried OpenAI first. Updating corrects a voice pack you already have.
+- rurbot Repair has "Restart the app" when the app is open, so an update takes effect. Before, "Open the app" only
+  brought the old version to the front.
+- Updating again after going back from 0.1.0a3 to 0.1.0a2 no longer waits 15 minutes for the memory server and then
+  gives up.
+- The assistant knows how to extract facts from conversations that were stored without an AI service for memory.
+- A long list of changes in an update no longer hides from the assistant that it must ask you first.
+
 ## 0.1.0a3
 
 Released on 25 December 2026. Fixes for what the first people who installed rurbot reported.

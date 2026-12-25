@@ -9,10 +9,12 @@ the computer."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
 import tarfile
+import tempfile
 import time
 from pathlib import Path
 
@@ -55,6 +57,12 @@ KOKORO_SPEAKERS = {name: i for i, name in enumerate(
     "bf_alice bf_emma bf_isabella bf_lily bm_daniel bm_fable bm_george bm_lewis".split())}
 DEFAULT_VOICE = "af_heart"
 PORT = 18890
+# Not under Hermes' name for it, VOICE_TOOLS_OPENAI_KEY: its voice chat takes that for an OpenAI key and calls OpenAI.
+KEY = "RURBOT_VOICE_KEY"
+# Hermes' defaults (second value) prefer an online voice, a live stream, and calls from the app's window. This server
+# offers none of them, so the app records, Hermes transcribes here, and the reply is spoken here.
+LOCAL_CHAT = {"voice.voice_chat_mode": ("chained", "auto"), "voice.streaming_stt": ("off", "auto"),
+              "voice.client_direct": (False, True)}
 
 
 def root(paths) -> Path:
@@ -123,6 +131,31 @@ def url(st) -> str:
     return f"http://127.0.0.1:{st.get('voice', {}).get('port', PORT)}"
 
 
+def _connect(paths, st) -> None:
+    """Hermes uses this server, with its key, for whatever still points at it; the user's own choices stay."""
+    from .. import runner
+    from . import _put_back_keys
+    key, old = load_config(paths)["api_key"], "VOICE_TOOLS_OPENAI_KEY"
+    env_f = paths.hermes_home / ".env"
+    if env_f.exists() and runner.read_env_file(env_f).get(old) == key:  # as versions up to 0.1.0a3 set it
+        rec = st["packs"].get("settings", {}).get(NAME, {}).pop(f"env:{old}", None)
+        _put_back_keys(paths, NAME, {f"env:{old}": {**(rec or {}), "env": True,
+                                                    "new_sha": hashlib.sha256(key.encode()).hexdigest()}})
+    hermes.write_env_values(paths, {KEY: key})
+    cfg = hermes.read_config(paths)
+    for part in ("stt", "tts"):
+        if hermes.get_key(cfg, f"{part}.openai.base_url") == f"{url(st)}/v1":
+            hermes.config_set(paths, f"{part}.openai.api_key", "${%s}" % KEY)  # Hermes fills it in from .env
+    for name, (value, default) in LOCAL_CHAT.items():
+        if hermes.get_key(cfg, name) in (None, default):
+            hermes.config_set(paths, name, value)
+
+
+def after_update(paths, st) -> None:
+    if config_file(paths).exists():
+        _connect(paths, st)
+
+
 def restart(paths) -> None:
     ServiceManager(paths).start(NAME)
 
@@ -178,7 +211,7 @@ def install(paths, st) -> None:
                    "tts.provider": "openai", "tts.openai.base_url": base, "tts.openai.model": "kokoro",
                    "tts.openai.voice": DEFAULT_VOICE}.items():
         hermes.config_set(paths, k, val)
-    hermes.write_env_values(paths, {"VOICE_TOOLS_OPENAI_KEY": cfg["api_key"]})
+    _connect(paths, st)
     # microphone/speaker access for Hermes' `/voice on` conversation mode
     hermes.hermes(paths, "pm", "install", "--extra", "audio-io", timeout=1800)
     if platform_info.system() == "linux" and not _has_portaudio():
@@ -193,15 +226,36 @@ def _has_portaudio() -> bool:
     return cp.returncode != 0 or "libportaudio.so" in cp.stdout
 
 
-def roundtrip(st, text: str) -> tuple[str, float, float]:
-    t0 = time.monotonic()
+def speak(st, text: str) -> bytes:
     r = httpx.post(f"{url(st)}/v1/audio/speech", json={"input": text, "response_format": "wav"}, headers=_auth(), timeout=120)
     r.raise_for_status()
+    return r.content
+
+
+def roundtrip(st, text: str) -> tuple[str, float, float]:
+    t0 = time.monotonic()
+    audio = speak(st, text)
     t1 = time.monotonic()
-    r2 = httpx.post(f"{url(st)}/v1/audio/transcriptions", files={"file": ("a.wav", r.content, "audio/wav")},
+    r2 = httpx.post(f"{url(st)}/v1/audio/transcriptions", files={"file": ("a.wav", audio, "audio/wav")},
                     data={"model": "parakeet-tdt-0.6b-v3"}, headers=_auth(), timeout=120)
     r2.raise_for_status()
     return r2.json().get("text", ""), t1 - t0, time.monotonic() - t1
+
+
+def _hermes_hears(paths, st) -> str:
+    """What stops Hermes itself from listening through this server, as the app's microphone does ('' = nothing)."""
+    with tempfile.TemporaryDirectory() as d:
+        f = Path(d) / "check.wav"
+        f.write_bytes(speak(st, "Hello, this is your assistant."))
+        code = ("import json\nfrom hermes_cli.env_loader import load_hermes_dotenv\nload_hermes_dotenv()\n"
+                "from speech.voice.mode import transcribe_recording\n"
+                f"r = transcribe_recording({str(f)!r})\n"
+                "print(json.dumps({'text': r.get('transcript') or '', 'error': str(r.get('error') or '')[:200]}))")
+        try:
+            r = json.loads(hermes._hermes_py(paths, code, timeout=120) or "{}")
+        except ValueError:
+            r = {}
+    return "" if "hello" in (r.get("text") or "").lower() else r.get("error") or "it understood nothing"
 
 
 def verify(paths, st):
@@ -211,6 +265,9 @@ def verify(paths, st):
         return False, f"voice server round trip failed: {exc}"
     low = heard.lower()
     good = "hello" in low and "assistant" in low and ("three" in low or "3" in low)
+    problem = _hermes_hears(paths, st) if good else ""
+    if problem:
+        return False, f"the voice server works, but Hermes can't listen through it: {problem}"
     return good, f"spoke and heard back '{heard}' (speech {tts_s:.1f}s, recognition {stt_s:.1f}s)"
 
 

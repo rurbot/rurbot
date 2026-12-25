@@ -15,9 +15,11 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -512,8 +514,29 @@ def wait_ready(paths: Paths, since: int, timeout: float = 120, proc: subprocess.
 
 
 def _running(paths: Paths) -> bool:
-    """This rurbot's app window is running: its main program (not a helper or background process it left)."""
+    return bool(_main_pids(paths))
+
+
+def quit_app(paths: Paths, timeout: float = 60) -> bool:
+    """Ask the open app to quit; True when it did. Never forced: it asks the user first when an answer is still
+    being written."""
+    for pid in _main_pids(paths):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    end = time.monotonic() + timeout
+    while _main_pids(paths):
+        if time.monotonic() >= end:
+            return False
+        time.sleep(0.2)
+    return True
+
+
+def _main_pids(paths: Paths) -> list[int]:
+    """This rurbot's app window: its main program (not a helper or background process it left)."""
     base = str(root(paths)) + os.sep
+    found = []
     for d in Path("/proc").glob("[0-9]*"):
         try:
             argv = (d / "cmdline").read_bytes().split(b"\0")
@@ -522,8 +545,8 @@ def _running(paths: Paths) -> bool:
         exe = argv[0].decode(errors="replace") if argv else ""
         if exe.startswith(base) and Path(exe).name == app_binary(Path(exe).parent).name and \
                 not any(a.startswith(b"--type=") for a in argv):  # Chromium's helpers carry --type=
-            return True
-    return False
+            found.append(int(d.name))
+    return found
 
 
 def open_app(paths: Paths, session: str = "", timeout: float = 120) -> str:
