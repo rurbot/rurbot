@@ -287,6 +287,7 @@ def lock_browser() -> None:
     real_spawn = launcher._spawn
     if getattr(real, "rurbot_locked", False):
         return
+    parts = tuple(str(Path(m.__file__).parent) for m in (launcher, b))  # the helper loads files of Hermes from there
 
     def locked(cmd, code, env, timeout):
         home = rurbot_home()
@@ -294,11 +295,16 @@ def lock_browser() -> None:
         own.update(v for k, v in env.items()
                    if (k.startswith("BH_") or k == b.CREATED_TARGETS_ENV) and v.startswith("/"))
         own -= {"/", "/tmp", str(Path.home()), str(home), str(home / "hermes")}
-        return real([*prefix(home, extra_rw=tuple(sorted(own)), sockets=True), *cmd], code, env, timeout)
+        for k in ("BH_RUNTIME_DIR", "BH_TMP_DIR"):  # on first use; inside the lock the helper can't create them
+            if env.get(k) in own:
+                Path(env[k]).mkdir(parents=True, exist_ok=True, mode=0o700)
+        return real([*prefix(home, extra_ro=parts, extra_rw=tuple(sorted(own)), sockets=True), *cmd], code, env, timeout)
     locked.rurbot_locked = True
 
     def spawn(argv, env, user_data_dir):  # so a page can't show the user's files (file://...)
-        return real_spawn([*prefix(rurbot_home(), extra_rw=(str(user_data_dir),), sockets=True), *argv], env,
+        # /proc: the browser sets up its own sandbox for web pages there, and doesn't start without it. System
+        # settings there stay read-only for a normal user, and the lock keeps it out of other programs' memory.
+        return real_spawn([*prefix(rurbot_home(), extra_rw=(str(user_data_dir), "/proc"), sockets=True), *argv], env,
                           user_data_dir)
     spawn.rurbot_locked = True
     launcher._spawn = spawn

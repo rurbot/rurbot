@@ -87,7 +87,7 @@ def cmd_setup(a) -> int:
         if a.json:
             print(_json.dumps([{"id": p.id, "label": p.label, "group": p.group, "blurb": p.blurb,
                                 "signin": p.signin, "key_url": p.key_url, "local": p.local,
-                                "memory_allowed": p.memory_allowed, "memory_note": p.memory_note}
+                                "memory_note": p.memory_note}
                                for p in providers.beginner_list()], indent=1))
         else:
             print(setup.list_text())

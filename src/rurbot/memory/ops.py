@@ -72,6 +72,16 @@ def unextracted(hs: Hindsight, st: dict[str, Any]) -> list[str]:
     return found + [i for i in retry if i not in found]
 
 
+def note_waiting(paths: Paths, st: dict[str, Any], hs: Hindsight) -> int:
+    """Memory has a model from here on: write down exactly what still waits, so later conversations, whose facts are
+    extracted as they arrive, aren't counted and sent again."""
+    if st["memory"].get("unextracted_since"):
+        st["memory"]["unextracted_ids"] = unextracted(hs, st)
+        st["memory"].pop("unextracted_since")
+        state_mod.save(paths.state_file, st)
+    return len(st["memory"].get("unextracted_ids") or [])
+
+
 def extract_stored(paths: Paths, st: dict[str, Any], hs: Hindsight,
                    progress: Callable[[int, int], None] | None = None) -> tuple[int, list[str]]:
     """Pull facts out of what was stored without extraction, using the memory service chosen now.
@@ -240,7 +250,9 @@ def render_user_md(paths: Paths, st: dict[str, Any], models: dict[str, dict[str,
 
 # ------------------------------------------------------------------------------ L3x snapshots
 def snapshot(paths: Paths, st: dict[str, Any], hs: Hindsight) -> Path:
-    data = hs.transfer_export(state_mod.bank_generation_id(st))
+    bank = state_mod.bank_generation_id(st)
+    hs.wait_idle(bank)  # so the last conversation's facts are in it; after two minutes, take what is there
+    data = hs.transfer_export(bank)
     paths.snapshots.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")  # microseconds: two in one second both stay
     dest = paths.snapshots / f"rurbot-{stamp}.zip"

@@ -96,3 +96,60 @@ def test_nothing_runs_when_the_lock_cannot_be_set_up(box, monkeypatch, capsys):
     with pytest.raises(SystemExit) as e:
         lock.main(["--ro", "/usr", "--", "true"])
     assert e.value.code == 126 and "nothing was run" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------- the browser's own sandbox
+USERNS = """
+import ctypes, os
+libc = ctypes.CDLL(None, use_errno=True)
+uid = os.getuid()
+if libc.unshare(0x10000000):
+    print("no user namespaces here")
+else:
+    try:
+        open("/proc/self/setgroups", "w").write("deny")
+        open("/proc/self/uid_map", "w").write(f"{uid} {uid} 1")
+        print("sandbox ready")
+    except PermissionError:
+        print("sandbox refused")
+"""
+
+
+def test_a_browser_can_set_up_its_own_sandbox_inside_the_lock(box):
+    outside = subprocess.run([sys.executable, "-c", USERNS], capture_output=True, text=True).stdout.strip()
+    if outside != "sandbox ready":
+        pytest.skip("this computer doesn't let programs make their own sandbox")
+    assert box(sys.executable, "-c", USERNS).stdout.strip() == "sandbox refused"  # commands: as before
+    assert box(sys.executable, "-c", USERNS, extra=("--rw", "/proc")).stdout.strip() == "sandbox ready"
+
+
+def test_the_browsers_access_to_proc_does_not_reach_other_programs(box):
+    code = f"open('/proc/{os.getpid()}/mem', 'r+b')"
+    assert "PermissionError" in box(sys.executable, "-c", code, extra=("--rw", "/proc")).stderr
+    assert "PermissionError" in box(sys.executable, "-c", f"open('/proc/{os.getpid()}/environ').read()",
+                                    extra=("--rw", "/proc")).stderr
+
+
+def test_only_the_browser_itself_gets_proc(tmp_path, monkeypatch):
+    import types
+    f = LOCK.with_name("box.py")
+    spec = importlib.util.spec_from_file_location("rurbot_box", f)
+    boxmod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(boxmod)
+    monkeypatch.setenv("RURBOT_HOME", str(tmp_path))
+    monkeypatch.setattr(boxmod, "workspace", lambda home: tmp_path / "ws")
+    ran = {}
+    launcher = types.SimpleNamespace(__file__="/hermes/browser/launcher.py", _spawn=lambda argv, env, d: ran.update(browser=argv))
+    cli = types.SimpleNamespace(__file__="/hermes/tools/browser_use_cli.py", CREATED_TARGETS_ENV="X", _run_cli_killing_process_group=lambda cmd, *a: ran.update(helper=cmd))
+    monkeypatch.setitem(sys.modules, "browser", types.SimpleNamespace(launcher=launcher))
+    monkeypatch.setitem(sys.modules, "tools", types.SimpleNamespace(browser_use_cli=cli))
+    boxmod.lock_browser()
+    launcher._spawn(["chrome"], {}, tmp_path / "profile")
+    dirs = {"BH_RUNTIME_DIR": str(tmp_path / "cfg" / "runtime"), "BH_TMP_DIR": str(tmp_path / "cfg" / "tmp")}
+    cli._run_cli_killing_process_group(["helper"], "", dirs, 1)
+    assert all(Path(d).is_dir() for d in dirs.values())  # inside the lock the helper can't create them on first use
+    writable = {k: [v[i + 1] for i, a in enumerate(v) if a == "--rw"] for k, v in ran.items()}
+    assert "/proc" in writable["browser"] and "/proc" not in writable["helper"]
+    readable = [ran["helper"][i + 1] for i, a in enumerate(ran["helper"]) if a == "--ro"]
+    assert "/hermes/browser" in readable and "/hermes/tools" in readable  # Hermes' own part of the helper
+    assert "/proc" not in [a for i, a in enumerate(boxmod.prefix(tmp_path)) if boxmod.prefix(tmp_path)[i - 1] == "--rw"]

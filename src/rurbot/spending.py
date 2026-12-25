@@ -148,7 +148,10 @@ def check_memory(paths: Paths) -> str:
     changed = server.configure(paths, st)
     state_mod.save(paths.state_file, st)
     if changed:
-        server.ensure_running(paths, st, restart=True)
+        hs = server.ensure_running(paths, st, restart=True)
+        if not want:
+            from .memory import ops
+            ops.note_waiting(paths, st, hs)
     return "paused" if want else "running"
 
 

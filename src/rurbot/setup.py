@@ -19,7 +19,7 @@ import getpass
 import os
 import shutil
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +36,7 @@ class SetupOptions:
     model: str = ""
     base_url: str = ""
     api_key_env: str = ""          # name of an env var holding the agent key
-    memory_provider: str = ""      # "" = automatic, "none" = store memories without extraction
+    memory_provider: str = ""      # "" = the same service, "none" = store memories without extraction
     memory_model: str = ""
     memory_key_env: str = ""
     key_stdin: bool = False        # keys arrive on stdin: agent key line, then memory key line if needed
@@ -228,7 +228,8 @@ def memory_chatgpt_signin(paths: Paths, timeout: float = 900) -> None:
 
 
 # ------------------------------------------------------------------------------ models
-def choose_models(paths: Paths, p: Provider, opts: SetupOptions) -> tuple[str, str]:
+def choose_models(paths: Paths, p: Provider, opts: SetupOptions, current: str = "") -> tuple[str, str]:
+    """(chat model, memory model). *current* is the model in use when the same service is chosen again."""
     if p.local and not opts.model:
         url = opts.base_url or p.base_url
         available = providers.local_models(url)
@@ -248,7 +249,9 @@ def choose_models(paths: Paths, p: Provider, opts: SetupOptions) -> tuple[str, s
             available = fits
     else:
         available = hermes.model_ids(paths, p.hermes_provider) if p.hermes_provider != "custom" else []
-    agent = opts.model or providers.pick_model(p.agent_model, p.agent_prefer, available)
+    if current and available and current not in available:
+        current = ""
+    agent = opts.model or current or providers.pick_model(p.agent_model, p.agent_prefer, available)
     if not agent:
         if interactive(opts):
             agent = _ask(f"Model to use with {p.label}")
@@ -257,84 +260,105 @@ def choose_models(paths: Paths, p: Provider, opts: SetupOptions) -> tuple[str, s
     if available and agent not in available:
         raise RurbotError(f"{p.label} doesn't offer a model called {agent!r}; it offers: "
                           + ", ".join(available[:12]) + (" ..." if len(available) > 12 else ""))
-    memory = providers.pick_model(p.memory_model, p.memory_prefer, available) or agent
+    memory = providers.pick_model(p.memory_model, p.memory_prefer, available, otherwise=agent)
     return agent, memory
 
 
 # ------------------------------------------------------------------------------ memory route
+NO_MEMORY_AI = ("none", "", "", "")
+
+
 def plan_memory(paths: Paths, st: dict[str, Any], p: Provider, agent_model: str, memory_model: str,
                 agent_key: str, opts: SetupOptions) -> tuple[str, str, str, str | None]:
     """(memory provider id, model, base_url, key or None to keep the saved one).
 
-    Memory is its own decision: changing the chat service keeps whatever memory uses now, including "none".
-    Only an install that never chose a memory route gets the chat service for memory, and only where allowed."""
+    Memory uses the main service unless told otherwise. Later it is its own decision: changing the chat service
+    keeps whatever memory uses now, including "none" (a person is asked whether that should change)."""
     if opts.memory_provider == "none":
-        return "none", "", "", ""
+        return NO_MEMORY_AI
+    own_key = agent_key if p.signin == "key" and not p.local else ""
     prev = (st.get("memory") or {}).get("llm_provider") or ""
     if not opts.memory_provider and prev and (st.get("model") or {}).get("provider"):
+        base = st["memory"].get("llm_base_url", "")
+        same = prev == p.id and base == opts.base_url  # one service at one address: a new key is for both
+        kept = (prev, st["memory"].get("llm_model", ""), base, own_key or None if same else None)
         if prev != "none":
             say(f"memory keeps using {providers.get(prev).label} (change it with `rurbot setup --memory-provider`)")
-        return prev, st["memory"].get("llm_model", ""), st["memory"].get("llm_base_url", ""), None
-    if opts.memory_provider:
-        mp = resolve(paths, opts.memory_provider)
-        why = providers.route_problem(mp, "memory")
-        if why:
-            raise RurbotError(f"{why}; choose another service for memory, or --memory-provider none")
-    if opts.memory_provider and opts.memory_provider != p.id:
-        model = opts.memory_model or providers.pick_model(mp.memory_model, mp.memory_prefer,
-                                                          hermes.model_ids(paths, mp.hermes_provider)
-                                                          if mp.hermes_provider != "custom" else [])
-        if not model or not model.strip():
-            raise RurbotError(f"choose the memory model with --memory-model for {mp.label}")
-        key = "" if (mp.local or mp.signin != "key") else read_key(mp, opts, opts.memory_key_env, " for memory")
-        if key and not mp.local:
-            verify_key(mp, key)
-        return mp.id, model, mp.base_url if mp.local else "", key
-    if not providers.route_problem(p, "memory"):
-        key = "" if p.signin != "key" or p.local else agent_key
-        return p.id, opts.memory_model or memory_model, (p.base_url if p.local else ""), key
-    # this service can't be used for memory: explain and offer the alternatives
-    note = p.memory_note or f"{p.label} can't be used by the memory engine."
+            return kept
+        if not interactive(opts) or _ask("Memory has no AI service, so it keeps conversations without pulling facts "
+                                         f"out of them. Let it use {p.label} too? (yes/no)", "yes").lower() not in ("y", "yes"):
+            return kept
+    mp = resolve(paths, opts.memory_provider) if opts.memory_provider else p
+    why = providers.route_problem(mp, "memory")
+    if why and opts.memory_provider:
+        raise RurbotError(f"{why}; choose another service for memory, or --memory-provider none")
+    if why:
+        return other_memory(paths, st, p, agent_model, memory_model, agent_key, opts, p.id, why)
+    if mp.id == p.id:
+        return p.id, opts.memory_model or memory_model, opts.base_url or (p.base_url if p.local else ""), own_key
+    if mp.id == "custom":
+        raise RurbotError("memory can use your own service only together with the assistant (rurbot keeps one address "
+                          "for it); choose it for both, or another service for memory")
+    model = opts.memory_model or providers.pick_model(mp.memory_model, mp.memory_prefer,
+                                                      hermes.model_ids(paths, mp.hermes_provider)
+                                                      if mp.hermes_provider != "custom" else [])
+    if not model and interactive(opts):
+        model = _ask(f"Model memory should use with {mp.label}")
+    if not model or not model.strip():
+        raise RurbotError(f"choose the memory model with --memory-model for {mp.label}")
+    key = "" if (mp.local or mp.signin != "key") else read_key(mp, opts, opts.memory_key_env, " for memory")
+    if key and not mp.local:
+        verify_key(mp, key)
+    return mp.id, model, mp.base_url if mp.local else "", key
+
+
+def other_memory(paths: Paths, st: dict[str, Any], p: Provider, agent_model: str, memory_model: str, agent_key: str,
+                 opts: SetupOptions, failed: str, why: str) -> tuple[str, str, str, str | None]:
+    """The service meant for memory doesn't work: offer another one, a local model, or none for now."""
     if not interactive(opts):
-        event("memory_choice_needed", provider=p.id, note=note)
-        warn(note + " Memories are stored as they are, without fact extraction, until you add a service for "
-             "memory (`rurbot setup --memory-provider <id>`); then `rurbot memory extract` processes what was stored.")
-        return "none", "", "", ""
-    say(f"\n{note}\nrurbot's memory needs a model to pull facts out of conversations. Options:")
-    say("  1. Add a key from another service (DeepSeek or Gemini cost very little)")
+        event("memory_choice_needed", provider=failed, note=why)
+        warn(why + ". Memories are stored as they are, without fact extraction, until you choose a service for memory "
+             "(`rurbot setup --memory-provider <id>`); then `rurbot memory extract` processes what was stored.")
+        return NO_MEMORY_AI
+    say(f"\n{why}.\nrurbot's memory needs a model to pull facts out of conversations. Options:")
+    say("  1. Use another service (DeepSeek or Gemini cost very little)")
     say("  2. Use a model on this computer (Ollama)")
-    say("  3. Skip for now: memories are kept as they are; `rurbot memory extract` processes them later")
+    say("  3. None for now: memories are kept as they are; `rurbot memory extract` processes them later")
     pick = _ask("Number", "1")
-    if pick == "1":
-        keyed = [x for x in providers.beginner_list() if x.signin == "key" and x.memory_allowed and x.group == "key"]
-        for i, x in enumerate(keyed, 1):
-            say(f"  {i}. {x.label}")
-        n = _ask("Number", "1")
-        mp = keyed[int(n) - 1] if n.isdigit() and 1 <= int(n) <= len(keyed) else keyed[0]
-        opts2 = SetupOptions(memory_provider=mp.id, memory_model=opts.memory_model, key_stdin=opts.key_stdin)
-        return plan_memory(paths, st, p, agent_model, memory_model, agent_key, opts2)
     if pick == "2":
         model = ""
         while not model.strip():
             model = _ask("Ollama model name (for example qwen3:8b)")
         return "ollama", model.strip(), providers.get("ollama").base_url, ""
-    return "none", "", "", ""
+    if pick != "1":
+        return NO_MEMORY_AI
+    keyed = [x for x in providers.beginner_list() if x.group == "key" and x.id != failed]
+    for i, x in enumerate(keyed, 1):
+        say(f"  {i}. {x.label}")
+    n = _ask("Number", "1")
+    mp = keyed[int(n) - 1] if n.isdigit() and 1 <= int(n) <= len(keyed) else keyed[0]
+    return plan_memory(paths, st, p, agent_model, memory_model, agent_key,
+                       SetupOptions(memory_provider=mp.id, base_url=opts.base_url, key_stdin=opts.key_stdin))
 
 
 # ------------------------------------------------------------------------------ apply
-def apply(paths: Paths, st: dict[str, Any], p: Provider, agent_model: str, base_url: str, agent_key: str | None,
-          mem: tuple[str, str, str, str | None]) -> None:
+def apply(paths: Paths, st: dict[str, Any], p: Provider, agent_model: str, base_url: str, agent_key: str | None) -> None:
     from datetime import datetime, timezone
     m = st["model"]
     m.update(provider=p.id, model=agent_model, api_key_env=p.key_env, changed_at=datetime.now(timezone.utc).isoformat())
     m.pop("last_answer", None)  # an answer from the previous service proves nothing about this one
     m["base_url"] = base_url if base_url else (p.base_url if p.hermes_provider == "custom" else "")
-    mp, mmodel, mbase, mkey = mem
-    st["memory"].update(llm_provider=mp, llm_model=mmodel, llm_base_url=mbase)
     state_mod.save(paths.state_file, st)
     step("connecting the assistant to " + p.label)
     hermes.configure(paths, st, api_key=agent_key or None, hindsight_key=server.tenant_key(paths))
-    if p.hs_signin == "chatgpt" and mp in ("", p.id):
+    _refresh_dependents(paths, st)
+
+
+def connect_memory(paths: Paths, st: dict[str, Any], mem: tuple[str, str, str, str | None]) -> None:
+    mp, mmodel, mbase, mkey = mem
+    st["memory"].update(llm_provider=mp, llm_model=mmodel, llm_base_url=mbase)
+    state_mod.save(paths.state_file, st)
+    if mp != "none" and providers.get(mp).hs_signin == "chatgpt":
         memory_chatgpt_signin(paths)
     changed = server.configure(paths, st, llm_api_key=mkey)
     state_mod.save(paths.state_file, st)
@@ -342,12 +366,10 @@ def apply(paths: Paths, st: dict[str, Any], p: Provider, agent_model: str, base_
     if hs.health():
         from .memory import ops
         ops.ensure_bank(hs, st)  # adds the memory pages once memory has a model
-        if ops.has_memory_model(st) and (st["memory"].get("unextracted_since") or st["memory"].get("unextracted_ids")):
-            waiting = len(ops.unextracted(hs, st))
-            if waiting:
-                say(f"{waiting} conversations and pages were stored without fact extraction; "
-                    "`rurbot memory extract` processes them with the memory service you just chose")
-    _refresh_dependents(paths, st)
+        waiting = ops.note_waiting(paths, st, hs) if ops.has_memory_model(st) else 0
+        if waiting:
+            say(f"{waiting} conversations and pages were stored without fact extraction; "
+                "`rurbot memory extract` processes them with the memory service you just chose")
 
 
 def _refresh_dependents(paths: Paths, st: dict[str, Any]) -> None:
@@ -395,7 +417,12 @@ def run_setup(opts: SetupOptions, st: dict[str, Any] | None = None) -> int:
     st = st if st is not None else state_mod.load(paths.state_file)
     if not paths.hermes_bin.exists():
         raise RurbotError("rurbot isn't installed yet; run `rurbot install`")
-    pid = opts.provider or (choose_interactively(paths) if interactive(opts) else "")
+    now = st.get("model") or {}
+    only_memory = bool(opts.memory_provider and not opts.provider and now.get("provider"))
+    if only_memory:
+        opts.base_url = opts.base_url or now.get("base_url", "")
+    pid = opts.provider or (now["provider"] if only_memory else
+                            choose_interactively(paths) if interactive(opts) else "")
     if not pid:
         raise RurbotError("choose an AI service with --provider (see `rurbot setup --list`)")
     p = resolve(paths, pid)
@@ -409,21 +436,26 @@ def run_setup(opts: SetupOptions, st: dict[str, Any] | None = None) -> int:
     if p.id == "custom" and not base_url:
         if not interactive(opts):
             raise RurbotError("--base-url is required for a custom service")
-        base_url = _ask("Base URL of the OpenAI-compatible service")
+        base_url = opts.base_url = _ask("Base URL of the OpenAI-compatible service")
     key: str | None = None
     if p.signin == "key" and not p.local:
-        key = read_key(p, opts, opts.api_key_env)
+        # a key on stdin belongs to the service that was named
+        key = read_key(p, replace(opts, key_stdin=False) if only_memory else opts, opts.api_key_env)
         verify_key(p, key, base_url)
-    elif p.signin == "device":
+    elif p.signin == "device" and not only_memory:
         say(f"Signing in to {p.label}. Approve the request in your browser.")
         hermes.device_signin(paths, p.hermes_provider)
-    agent_model, memory_model = choose_models(paths, p, opts)
+    agent_model, memory_model = choose_models(paths, p, opts, now.get("model", "") if now.get("provider") == p.id else "")
     mem = plan_memory(paths, st, p, agent_model, memory_model, key or "", opts)
+    mem_before = (st.get("memory") or {}).get("llm_provider") or ""
     saved = _save_setup(paths)
     from . import spending
+
+    def budget(mem, named: bool, accepted: bool = False):
+        return spending.prepare(paths, st, p, agent_model, base_url, mem, opts.monthly_limit,
+                                opts.accept_unlimited or accepted, _ask if interactive(opts) else None, named)
     try:
-        mem = spending.prepare(paths, st, p, agent_model, base_url, mem, opts.monthly_limit, opts.accept_unlimited,
-                               _ask if interactive(opts) else None, bool(opts.memory_provider))
+        mem = budget(mem, bool(opts.memory_provider))
     except BaseException:
         shutil.rmtree(saved, ignore_errors=True)  # nothing was changed yet
         raise
@@ -433,9 +465,31 @@ def run_setup(opts: SetupOptions, st: dict[str, Any] | None = None) -> int:
         raise SystemExit(f"setup was stopped (signal {signum})")
     before = signal.signal(signal.SIGTERM, _stopped) if threading_main() else None
     try:
-        apply(paths, st, p, agent_model, base_url, key, mem)
+        apply(paths, st, p, agent_model, base_url, key)
         if not opts.skip_test:
             live_test(paths)
+            st["model"] = state_mod.load(paths.state_file)["model"]  # it noted the answer there
+        note = providers.get(mem[0]).memory_note if mem[0] not in ("none", mem_before) else ""
+        connect_memory(paths, st, mem)
+        while mem[0] != "none" and not opts.skip_test:
+            label = providers.get(mem[0]).label
+            step(f"asking {label} for a first reply to memory")
+            why = server.llm_problem(paths, st)
+            if not why:
+                ok("memory's AI is connected")
+                break
+            why = f"memory can't use {label}: {why}"
+            if not interactive(opts) and opts.memory_provider:
+                raise RurbotError(why)
+            if not interactive(opts) and mem[0] == mem_before:
+                warn(why + ". It stays chosen; `rurbot setup --memory-provider <id>` changes it.")
+                break
+            mem = budget(other_memory(paths, st, p, agent_model, memory_model, key or "", opts, mem[0], why), True,
+                         bool(st["spending"].get("unlimited_for")))
+            note = providers.get(mem[0]).memory_note if mem[0] != "none" else ""
+            connect_memory(paths, st, mem)
+        if note:
+            say(note)
     except BaseException as exc:
         if _restore_setup(paths, saved):
             raise RurbotError(f"{exc}\nThe previous AI service setup was put back; nothing changed.") from exc

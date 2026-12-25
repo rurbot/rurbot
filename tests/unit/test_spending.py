@@ -168,7 +168,9 @@ def test_memory_counts_too_pauses_at_the_limit_and_comes_back(home, monkeypatch)
     seen = [METRICS % (300_000, 100_000)]
     monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: io.BytesIO(seen[0].encode()))
     restarts = []
-    monkeypatch.setattr(server, "ensure_running", lambda *a, **k: restarts.append(1))
+    docs = [{"id": "in the pause", "updated_at": "2999-01-01T00:00:00Z"}]
+    hs = type("HS", (), {"health": lambda self: True, "iter_documents": lambda self, bank: iter(docs)})()
+    monkeypatch.setattr(server, "ensure_running", lambda *a, **k: restarts.append(1) or hs)
     _set(home, memory_route="deepseek/m")
     st = state_mod.load(home.state_file)
     st["memory"].update(llm_provider="deepseek", llm_model="m")
@@ -187,6 +189,9 @@ def test_memory_counts_too_pauses_at_the_limit_and_comes_back(home, monkeypatch)
     assert spending.check_memory(home) == "running"
     assert server.memory_route(state_mod.load(home.state_file))[0].id == "deepseek"
     assert server.read_env(home)["HINDSIGHT_API_LLM_API_KEY"] == "memory-fixture"
+    from rurbot.memory import ops
+    docs.append({"id": "after the pause", "updated_at": "2999-02-01T00:00:00Z"})  # not to be paid for twice
+    assert ops.unextracted(hs, state_mod.load(home.state_file)) == ["in the pause"]
 
 
 def test_setup_asks_for_a_limit_before_anything_changes(home, monkeypatch):

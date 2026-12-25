@@ -97,7 +97,7 @@
     <p class="hint">Memory pulls facts out of your conversations. “None” stores them as they are; you can
       pull facts out later.</p>
     <label for="model">Model (optional)</label>
-    <input id="model" placeholder="leave empty for the tested default" autocomplete="off">
+    <input id="model" placeholder="leave empty for the current or tested one" autocomplete="off">
     <div id="limitbox">
       <label for="limit">The most to spend per month (US$)</label>
       <input id="limit" inputmode="decimal" placeholder="10" autocomplete="off">
@@ -217,12 +217,12 @@ function render() {
     for (const s of data.services) sv.append(el("option", { value: s.id }, s.label));
     const mem = $("memory");
     mem.append(el("option", { value: "" }), el("option", { value: "none" }, "none"));
-    for (const s of data.services.filter(s => s.memory_allowed)) mem.append(el("option", { value: s.id }, s.label));
+    for (const s of data.services) mem.append(el("option", { value: s.id }, s.label));
     if (data.ai.provider) sv.value = data.ai.provider;
     $("limit").value = data.ai.limit || "";
   }
   const currentMemory = data.services.find(s => s.id === data.ai.memory)?.label || data.ai.memory;
-  $("memory").options[0].text = currentMemory ? "Keep current: " + currentMemory : "the same service, when allowed";
+  $("memory").options[0].text = currentMemory ? "Keep current: " + currentMemory : "the same service";
   serviceChanged();
   const cur = data.services.find(s => s.id === data.ai.provider);
   $("aicurrent").textContent = data.ai.provider ? "Now: " + (cur ? cur.label : data.ai.provider)

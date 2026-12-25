@@ -3,9 +3,9 @@
 # group      subscription (sign in with an account) | key (paste an API key) | local (this computer)
 # hermes     Hermes' provider id (`hermes auth`, `model.provider`)
 # signin     key | device (Hermes device-code sign-in) | none
-# hindsight  Hindsight's provider id for memory extraction; "" = memory needs another service
+# hindsight  Hindsight's provider id for memory extraction (memory uses the chosen service unless told otherwise)
 # hs_signin  "" | chatgpt (memory signs in separately: `hindsight-admin chatgpt login`)
-# memory_allowed  false when the service's terms don't allow a memory engine to use it
+# memory_note  something the service says about such use; shown when memory starts using it
 # opencode   OpenCode's built-in provider id; "" = OpenAI-compatible route through base_url
 # litellm    LiteLLM prefix for the self-improvement pack
 # agent_model / memory_model  tested defaults; checked against Hermes' live model list at setup,
@@ -142,20 +142,19 @@ order = 7
 [opencode-go]
 label = "OpenCode Go (subscription key)"
 group = "key"
-blurb = "Low-cost monthly plan for open models. Memory needs a second service or a local model."
+blurb = "Low-cost monthly plan for open models."
 hermes = "opencode-go"
 signin = "key"
 key_env = "OPENCODE_GO_API_KEY"
 key_url = "https://opencode.ai/auth"
 base_url = "https://opencode.ai/zen/go/v1"
 hindsight = "opencode-go"
-memory_allowed = false
-memory_note = "OpenCode Go's terms allow memory tools only on its decision and embedding models, not chat models."
+memory_note = "OpenCode says Go is designed for coding agents and similar requests. It doesn't say whether a memory may use its chat models. If it ever objects, choose another service for memory in rurbot Repair."
 agents_only = true
 agent_model = "deepseek-v4.1-flash"
-memory_model = ""
+memory_model = "deepseek-v4.1-flash"
 agent_prefer = ["deepseek", "kimi"]
-memory_prefer = []
+memory_prefer = ["flash", "deepseek"]
 opencode = ""
 litellm = ""
 order = 8

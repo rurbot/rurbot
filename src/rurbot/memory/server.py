@@ -11,6 +11,7 @@ import os
 import secrets
 import shutil
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -74,8 +75,7 @@ def memory_route(state: dict[str, Any]):
     """(provider, model, base_url) memory extraction uses; provider None = store without extraction.
 
     `memory.llm_provider` names the service the user chose for memory, or "none". Empty is an older install's
-    "same service as the agent" (`selfmanage.migrate_legacy` turns it into an explicit choice). A service whose
-    terms don't allow memory use is never used for it, whatever the settings say."""
+    "same service as the agent" (`selfmanage.migrate_legacy` turns it into an explicit choice)."""
     from .. import spending
     if spending.memory_paused(state):  # the monthly limit is reached
         return None, "", ""
@@ -134,6 +134,7 @@ def build_env(paths: Paths, state: dict[str, Any], llm_api_key: str, tenant_key:
         "HINDSIGHT_API_RERANKER_PROVIDER": reranker(state),
         "HINDSIGHT_API_TENANT_EXTENSION": "hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension",
         "HINDSIGHT_API_TENANT_API_KEY": tenant_key,
+        "HINDSIGHT_API_ENABLE_BANK_LLM_HEALTH": "true",  # llm_problem() asks it
         "HF_HOME": (paths.hindsight / "models").as_posix(),
         **runner.NO_USAGE_REPORTS,
     }
@@ -219,6 +220,27 @@ def ensure_running(paths: Paths, state: dict[str, Any], timeout: float = 900, re
     dbpass.remember(paths)
     ok(f"memory server healthy on 127.0.0.1:{state['memory']['port']}")
     return hs
+
+
+LLM_PROBLEMS = {"auth_failed": "it refused the key or sign-in", "timeout": "it didn't answer in time",
+                "not_configured": "it isn't set up"}
+
+
+def llm_problem(paths: Paths, state: dict[str, Any]) -> str:
+    """Ask the running memory server for one short reply from the AI it uses. '' = it answered (or none is used)."""
+    p = memory_route(state)[0]
+    if p is None:
+        return ""
+    status = ""
+    for attempt in range(3):
+        if attempt:
+            time.sleep(5)
+        status = client(paths, state).llm_health(state["memory"]["bank"])
+        if status not in ("timeout", "unreachable"):
+            break
+    if status == "connected" or (status == "timeout" and p.local):  # a slow computer still loading its model
+        return ""
+    return LLM_PROBLEMS.get(status) or f"it gave no usable answer; the reason is in {paths.hindsight / 'logs' / 'api.log'}"
 
 
 def stop(paths: Paths) -> None:

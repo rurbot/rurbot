@@ -348,6 +348,10 @@ def _put_back(paths: Paths, tx: _Tx) -> list[str]:
     return left
 
 
+class NotPutBack(RurbotError):
+    """A change failed and some of it could not be undone: nothing else should be tried on top of it."""
+
+
 def change(paths: Paths, summary: str, fn: Callable[[dict[str, Any]], None], *, kind: str = "settings",
            undo: dict[str, Any] | None = None, check: Callable[[dict[str, Any]], None] | None = None) -> str:
     """Run one change as a transaction and log it. Returns the change id.
@@ -395,7 +399,7 @@ def change(paths: Paths, summary: str, fn: Callable[[dict[str, Any]], None], *, 
                                         "status": "partly reverted" if left else "reverted", "error": str(exc)[:300],
                                         **({"left": left} if left else {})})
                     if left:
-                        raise RurbotError(f"couldn't {summary} ({exc}). Some of it could not be put back: "
+                        raise NotPutBack(f"couldn't {summary} ({exc}). Some of it could not be put back: "
                                           f"{', '.join(left)}. Nothing else was touched; `rurbot doctor` shows what to do."
                                           ) from exc
                     raise RurbotError(f"couldn't {summary}; everything it changed was put back ({exc})") from exc
@@ -565,6 +569,9 @@ def _set_model(st, v):
 
 
 def _set_memory_model(st, v):
+    if server.chosen_route(st)[0] is None:
+        raise RurbotError("memory has no AI service, so a model alone changes nothing. Choose the service first: in rurbot "
+                          "Repair under \"Memory uses\", or with `rurbot setup --memory-provider <id>`")
     st["memory"]["llm_model"] = v
 
 
@@ -710,6 +717,10 @@ def _apply_side_effects(paths: Paths, key: str, st: dict[str, Any]) -> None:
     if key in ("memory.model", "memory.reranker"):
         if server.configure(paths, st):
             server.ensure_running(paths, st, restart=True)
+    if key == "memory.model":
+        why = server.llm_problem(paths, st)
+        if why:
+            raise RurbotError(f"memory can't use the model {st['memory']['llm_model']!r}: {why}")
     if key == "backup.time":
         _reschedule(paths)
     if key == "voice.voice":
@@ -878,19 +889,34 @@ def pack_add(paths: Paths, names: list[str], background: bool = False) -> str:
         if n not in order:
             order.append(n)
     out_lines: list[str] = []
+    failed: dict[str, str] = {}
     reason = ""
     try:
         for n in todo:
             need(n)
         for n in order:
+            lacking = next((d for d in getattr(packs.load(n), "REQUIRES", []) if d in failed), None)
+            if lacking:
+                failed[n] = f"it needs the {lacking} pack"
+                continue
+
             def fn(st, n=n):
                 if n in packs.installed(st):  # another request added it while this one waited its turn
                     return
                 if not packs.install(paths, st, n):
                     detail = st["packs"].get("last_check") or "no detail"
                     raise RurbotError(f"pack {n} did not pass its check: {detail}")
-            change(paths, f"add the {n} pack", fn, kind="pack", undo={"pack_remove": n}, check=lambda st: None)
+            try:
+                change(paths, f"add the {n} pack", fn, kind="pack", undo={"pack_remove": n}, check=lambda st: None)
+            except NotPutBack:
+                raise
+            except RurbotError as exc:  # the others don't depend on it
+                failed[n] = str(exc)
+                continue
             out_lines.append(n)
+        if failed:
+            raise RurbotError((f"installed: {', '.join(out_lines)}. " if out_lines else "") + "Not installed: "
+                              + "; ".join(f"{n}: {why}" for n, why in failed.items()))
     except BaseException as exc:
         reason = str(exc) or type(exc).__name__
         raise
@@ -899,6 +925,7 @@ def pack_add(paths: Paths, names: list[str], background: bool = False) -> str:
         if (_status_notes(paths).get("packs_installing") or {}).get("pid") in (None, os.getpid()):
             _status_note(paths, "packs_installing", None)
         _status_note(paths, "packs_last", {"names": todo, "ok": not reason, "installed": out_lines,
+                                           "failed": {n: why[:300] for n, why in failed.items()},
                                            "reason": reason[:300], "at": datetime.now(timezone.utc).isoformat()})
     return "installed: " + ", ".join(out_lines)
 

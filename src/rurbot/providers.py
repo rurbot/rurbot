@@ -32,8 +32,7 @@ class Provider:
     base_url: str = ""              # OpenAI-compatible endpoint (coding, self-improvement, custom routes)
     hs_provider: str = ""           # Hindsight provider for memory extraction
     hs_signin: str = ""             # "" | chatgpt
-    memory_allowed: bool = True
-    memory_note: str = ""
+    memory_note: str = ""           # told once when memory starts using this service
     agent_model: str = ""
     memory_model: str = ""
     agent_prefer: tuple[str, ...] = ()
@@ -70,7 +69,7 @@ def _load() -> dict[str, Provider]:
             signin=d.get("signin", "key"), blurb=d.get("blurb", ""), key_env=d.get("key_env", ""),
             key_url=d.get("key_url", ""), key_check=d.get("key_check", "openai"), base_url=d.get("base_url", ""),
             hs_provider=d.get("hindsight", ""), hs_signin=d.get("hs_signin", ""),
-            memory_allowed=d.get("memory_allowed", True), memory_note=d.get("memory_note", ""),
+            memory_note=d.get("memory_note", ""),
             agent_model=d.get("agent_model", ""), memory_model=d.get("memory_model", ""),
             agent_prefer=tuple(d.get("agent_prefer", ())), memory_prefer=tuple(d.get("memory_prefer", ())),
             opencode=d.get("opencode", ""), opencode_signin=d.get("opencode_signin", ""),
@@ -89,7 +88,7 @@ def from_hermes_registry(hid: str, label: str, key_env: str, base_url: str) -> P
     anthropic_style = base_url.rstrip("/").endswith("/anthropic")
     return Provider(id=f"hermes:{hid}", label=label or hid, group="advanced", hermes_provider=hid, signin="key",
                     key_env=key_env, base_url=base_url, key_check="none" if anthropic_style else "openai",
-                    hs_provider="" if anthropic_style else "openai", agent_prefer=(), memory_prefer=())
+                    hs_provider="anthropic" if anthropic_style else "openai", agent_prefer=(), memory_prefer=())
 
 
 _EXTRA: dict[str, Provider] = {}
@@ -134,10 +133,8 @@ ROUTES = {"chat": "chat with the assistant", "memory": "memory fact extraction",
 def route_problem(p: Provider, route: str) -> str:
     """Why this service may not be used for this route ('' = allowed). One rule for every route."""
     if route == "memory":
-        if not p.memory_allowed:
-            return p.memory_note or f"{p.label} can't be used for memory"
-        if not (p.hs_provider or p.local):
-            return f"the memory engine can't use {p.label}"
+        if p.id.startswith("hermes:") and not p.base_url:  # its key would go to the engine's own default address
+            return f"rurbot doesn't know the address of {p.label}, so memory can't use it"
     if route in ("gateway", "worker"):
         if p.agents_only:
             return (f"{p.label} may only be called directly by the assistant itself (its terms), not through "
@@ -165,17 +162,17 @@ def local_models(base_url: str, timeout: float = 5.0) -> list[str]:
     return [i for i in ids if isinstance(i, str) and i and "embed" not in i.lower()]
 
 
-def pick_model(preferred: str, prefer: tuple[str, ...], available: list[str]) -> str:
-    """The catalog default when the provider still offers it, else the first preference match, else ''."""
+def pick_model(preferred: str, prefer: tuple[str, ...], available: list[str], otherwise: str = "") -> str:
+    """The catalog default when the provider still offers it, else the first preference match, else *otherwise*."""
     if not available:
-        return preferred
+        return preferred or otherwise
     if preferred and preferred in available:
         return preferred
     for word in prefer:
         for name in available:
             if word.lower() in name.lower():
                 return name
-    return available[0]  # the service no longer offers the catalog default: take one it does offer
+    return otherwise or available[0]  # the service no longer offers the catalog default: take one it does offer
 
 
 # ------------------------------------------------------------------------------ Hindsight
@@ -185,7 +182,8 @@ def hindsight_llm_env(p: Provider, model: str, base_url: str = "", api_key: str 
     if p is None:
         return {"HINDSIGHT_API_LLM_PROVIDER": "none"}
     env = {"HINDSIGHT_API_LLM_PROVIDER": p.hs_provider or "openai", "HINDSIGHT_API_LLM_MODEL": model}
-    url = base_url or (p.base_url if (p.hs_provider in ("openai", "") or p.local or p.id == "custom") else "")
+    own = p.hs_provider in ("openai", "") or p.local or p.id == "custom" or p.id.startswith("hermes:")
+    url = base_url or (p.base_url if own else "")
     if url:
         env["HINDSIGHT_API_LLM_BASE_URL"] = url
     if p.hs_signin == "chatgpt" and chatgpt_home:

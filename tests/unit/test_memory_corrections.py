@@ -34,7 +34,8 @@ class FakeHS:
         self.alias: dict[str, str] = {}  # alias -> bank
         self.processed = True            # async retains land at once unless switched off
         self.fail_retain = False
-        self.drop_on_restore = 0         # lose this many memories in transfer_restore
+        self.drop_on_restore = 0
+        self.in_the_works = []         # lose this many memories in transfer_restore
         self.queue: list = []            # submitted, not processed yet
 
     def finish(self):
@@ -98,6 +99,11 @@ class FakeHS:
 
     def mental_models(self, b):
         return []
+
+    def wait_idle(self, b, timeout=120):
+        self._bank(b)["memories"] += self.in_the_works
+        self.in_the_works = []
+        return True
 
     def transfer_export(self, b, include_history=False):
         return json.dumps(self._bank(b)).encode()
@@ -289,6 +295,14 @@ def test_default_rebuild_keeps_memories_learned_after_the_last_snapshot(home):
     texts = {m["text"] for m in hs.iter_memories(res["bank"])}
     assert "learned today" in texts
     assert hs.alias["rurbot"] == res["bank"] and _st(home)["memory"]["generation"] == 2
+
+
+def test_a_snapshot_waits_for_conversations_still_being_processed(home):
+    """The facts of the last conversation arrived between the snapshot and the check, and the rebuild refused."""
+    hs = FakeHS()
+    _live(home, hs)
+    hs.in_the_works = [{"id": "9", "text": "from the last conversation", "fact_type": "world"}]
+    assert b"from the last conversation" in ops.snapshot(home, _st(home), hs).read_bytes()
 
 
 def test_rebuild_that_loses_memories_switches_nothing_and_deletes_nothing(home):

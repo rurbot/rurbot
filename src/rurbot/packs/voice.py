@@ -33,8 +33,16 @@ REQUIRES: list[str] = []
 SHERPA_VERSION = "2.0.4"
 REL = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
 MODELS = {
-    "stt": {"url": f"{REL}/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2",
-            "sha256": "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1"},
+    # One fixed revision of sherpa-onnx's own Hugging Face page: the file of the same name among its GitHub
+    # releases is replaced now and then, and then no longer matches a checksum.
+    "stt": {"name": "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+            "url": "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/"
+                   "1b9656b62082e659d631466eedad15e7fa75b2e0",
+            "files": {
+                "encoder.int8.onnx": "75746d7d8c3c386eb12e4a853f97bc821c577f2635aba078777ed3466c5dfd2f",
+                "decoder.int8.onnx": "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5",
+                "joiner.int8.onnx": "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98",
+                "tokens.txt": "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d"}},
     # Kokoro v1.0 int8 (multi-language build; rurbot uses its English voices and US-English lexicon).
     # The English-only v0.19 build cannot tokenize text in sherpa-onnx 2.x (no lexicon).
     "tts": {"url": f"{REL}/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2",
@@ -86,6 +94,13 @@ def _extract(archive: Path, dest: Path) -> Path:
 
 def _model(paths, key: str) -> Path:
     m = MODELS[key]
+    if "files" in m:
+        target = root(paths) / "models" / m["name"]
+        for name, sha in m["files"].items():
+            if not ((target / name).exists() and sha256_file(target / name) == sha):
+                step(f"downloading {m['name']}/{name} (checksum-verified)")
+                fetch(f"{m['url']}/{name}", target / name, sha, timeout=3600)
+        return target
     archive = paths.home / "cache" / m["url"].rsplit("/", 1)[-1]
     if not (archive.exists() and sha256_file(archive) == m["sha256"]):
         step(f"downloading {archive.name} (checksum-verified)")

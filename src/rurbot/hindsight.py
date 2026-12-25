@@ -70,6 +70,11 @@ class Hindsight:
     def bank_config(self, bank: str) -> dict[str, Any]:
         return self._req("GET", f"{self._b(bank)}/config").json()
 
+    def llm_health(self, bank: str) -> str:
+        """Whether the AI this memory uses answers: connected, auth_failed, unreachable, timeout or not_configured."""
+        ops = self._req("POST", f"{self._b(bank)}/health/llm", timeout=60).json().get("operations", [])
+        return next((o["status"] for o in ops if not o.get("ok")), "connected")
+
     # ---- aliases ----------------------------------------------------------------------
     def aliases(self, bank: str) -> list[str]:
         return [a["alias"] for a in self._req("GET", f"{self._b(bank)}/aliases").json().get("aliases", [])]
@@ -167,6 +172,19 @@ class Hindsight:
                 raise RurbotError(f"memory operation {op.get('operation_type')} failed: {op.get('error_message')}")
             time.sleep(interval)
         raise RurbotError(f"memory operation {op_id} did not finish in {timeout}s")
+
+    def wait_idle(self, bank: str, timeout: float = 120, interval: float = 1) -> bool:
+        """Until the server has stored and summarised what it was given. Quiet twice in a row: one task starts the next."""
+        end, quiet = time.monotonic() + timeout, 0
+        while True:
+            busy = any(self._req("GET", f"{self._b(bank)}/operations", params={"status": s, "limit": 1}).json().get("total")
+                       for s in ("pending", "processing"))
+            quiet = 0 if busy else quiet + 1
+            if quiet == 2:
+                return True
+            if time.monotonic() >= end:
+                return False
+            time.sleep(interval)
 
     def transfer_export(self, bank: str, include_history: bool = False) -> bytes:
         op = self._req("POST", f"{self._b(bank)}/transfer/export", ok=(200, 202),

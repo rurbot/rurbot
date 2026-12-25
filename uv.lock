@@ -215,7 +215,7 @@ wheels = [
 
 [[package]]
 name = "rurbot"
-version = "0.1.0a2"
+version = "0.1.0a3"
 source = { editable = "." }
 dependencies = [
     { name = "git-filter-repo" },

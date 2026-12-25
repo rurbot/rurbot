@@ -29,7 +29,8 @@ description: Diagnose and administer Linux systems safely (services, logs, disks
 0. Your commands run in a locked space. They can read disk use, memory, processes, network state and most of
    `/etc`; they can't use `sudo`, control services, read system logs, or use the user's SSH keys. Don't retry or work
    around a refusal. For those, give the user one exact command to run in their own terminal, say what it does,
-   and ask them to paste the result (without passwords or keys).
+   and ask them to paste the result (without passwords or keys). Ask once whether they can use `sudo` here. If not,
+   look for a way without it, or write down what whoever manages the computer should do.
 1. Inspect before changing. Yourself: `df -h`, `free -h`, `uptime`, `ps aux`, `ip a`, `ss -tln`, `/etc/os-release`.
    Through the user: `systemctl status <unit>`, `journalctl -u <unit> -n 200`.
 2. State the plan first. Changes to the system are the user's to run: one step at a time, each with how to undo it.

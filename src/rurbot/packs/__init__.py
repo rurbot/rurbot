@@ -4,7 +4,8 @@
 """Optional capability packs. Each pack installs, verifies and removes itself cleanly.
 
 A pack module defines: NAME, SUMMARY, SIZE, PLATFORMS (set of system names), REQUIRES (pack names),
-install(paths, st), verify(paths, st) -> (bool, str), remove(paths, st), and SKILLS (name -> text) if it has any."""
+install(paths, st), verify(paths, st) -> (bool, str), remove(paths, st), and if it needs them SKILLS (name -> text)
+and after_update(paths, st), which corrects settings an earlier version wrote."""
 
 from __future__ import annotations
 
@@ -36,12 +37,18 @@ def installed(st: dict[str, Any]) -> list[str]:
     return list(st["packs"].get("installed", []))
 
 
-def refresh_skills(paths: Paths, st: dict[str, Any]) -> None:
-    """After an update: installed packs get this version's instructions."""
+def refresh_installed(paths: Paths, st: dict[str, Any]) -> None:
+    """After an update: installed packs get this version's instructions and corrected settings."""
     from ._common import write_skill
     for name in installed(st):
-        for skill, body in getattr(load(name), "SKILLS", {}).items():
+        m = load(name)
+        for skill, body in getattr(m, "SKILLS", {}).items():
             write_skill(paths, name, skill, body)
+        if hasattr(m, "after_update"):
+            with hermes.recording() as changed:
+                m.after_update(paths, st)
+            if changed:
+                _remember_settings(paths, st, name, changed)
 
 
 def _record(paths: Paths, st: dict[str, Any], name: str, add: bool) -> None:

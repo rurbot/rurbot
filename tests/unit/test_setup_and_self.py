@@ -11,6 +11,7 @@ import pytest
 
 from rurbot import cli, providers
 from rurbot.memory import server
+from rurbot.proc import RurbotError
 
 PLUGIN = Path(__file__).resolve().parents[2] / "src" / "rurbot" / "data" / "hermes-plugin" / "__init__.py"
 
@@ -35,7 +36,6 @@ def test_catalog_has_beginner_choices_in_order():
         assert must in ids
     chat = providers.get("chatgpt")
     assert chat.signin == "device" and chat.hermes_provider == "openai-codex" and chat.hs_signin == "chatgpt"
-    assert providers.get("opencode-go").memory_allowed is False
     assert providers.get("openai-codex").id == "chatgpt"  # alias
 
 
@@ -69,11 +69,11 @@ def test_hindsight_env_for_each_kind():
     assert env["HINDSIGHT_API_LLM_API_KEY"] == "not-needed"
 
 
-def test_setup_refuses_go_for_memory_without_a_tty():
+def test_memory_uses_the_main_service_by_default():
     from rurbot import setup
     opts = setup.SetupOptions(non_interactive=True)
     mem = setup.plan_memory(None, {}, providers.get("opencode-go"), "m", "m", "key", opts)
-    assert mem[0] == "none"
+    assert mem == ("opencode-go", "m", "", "key")
     mem = setup.plan_memory(None, {}, providers.get("anthropic"), "s", "h", "key", opts)
     assert mem == ("anthropic", "h", "", "key")  # memory is named explicitly, not "same as chat"
 
@@ -401,3 +401,31 @@ def test_uninstall_stops_programs_running_from_rurbots_folders(tmp_path, monkeyp
     finally:
         other.kill()
         helper.kill()
+
+
+def test_memory_model_setting_says_when_it_cannot_do_anything(tmp_path, monkeypatch):
+    """It used to answer "done" while memory had no AI service, or for a model nobody offers."""
+    from rurbot import datarepo, selfmanage as sm, state as state_mod
+    from rurbot.paths import Paths
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("RURBOT_HOME", str(tmp_path / ".rurbot"))
+    paths = Paths(tmp_path / ".rurbot")
+    paths.hermes_home.mkdir(parents=True)
+    (paths.hermes_home / "config.yaml").write_text("model:\n  provider: opencode-go\n")
+    monkeypatch.setattr(datarepo, "is_repo", lambda p: False)
+    monkeypatch.setattr("rurbot.spending.refresh", lambda p, st: state_mod.save(p.state_file, st))
+    monkeypatch.setattr(server, "ensure_running", lambda *a, **k: None)
+    st = state_mod.load(paths.state_file)
+    st["model"].update(provider="opencode-go", model="m")
+    st["memory"].update(llm_provider="none")
+    state_mod.save(paths.state_file, st)
+    with pytest.raises(RurbotError, match="no AI service"):
+        sm.set_setting(paths, "memory.model", "deepseek-v4.1-flash")
+    st["memory"].update(llm_provider="opencode-go", llm_model="old")
+    state_mod.save(paths.state_file, st)
+    monkeypatch.setattr(server, "llm_problem", lambda p, s: "" if s["memory"]["llm_model"] == "good" else "no such model")
+    sm.set_setting(paths, "memory.model", "good")
+    assert state_mod.load(paths.state_file)["memory"]["llm_model"] == "good"
+    with pytest.raises(RurbotError, match="no such model"):
+        sm.set_setting(paths, "memory.model", "bogus")
+    assert state_mod.load(paths.state_file)["memory"]["llm_model"] == "good"

@@ -15,7 +15,7 @@ and described in [CHANGELOG.md](CHANGELOG.md) once users have had time to update
 
 ## Supported versions
 
-rurbot is in alpha (0.1.0a2) and tested on Linux only. Only the latest release on the `stable` branch gets fixes.
+rurbot is in alpha (0.1.0a3) and tested on Linux only. Only the latest release on the `stable` branch gets fixes.
 
 ## What rurbot does and doesn't protect against
 
@@ -23,7 +23,9 @@ rurbot is in alpha (0.1.0a2) and tested on Linux only. Only the latest release o
 Landlock and seccomp lock (`src/rurbot/data/hermes-plugin/lock.py` and `box.py`). They can change the
 assistant's `~/rurbot-files` folder, the wiki, proposals, its own scratch folder and folders the user shared.
 They can read system directories, rurbot's data folder, rurbot's skills, Hermes' tool folders, `~/.local/bin`
-and uv's folder. Local (Unix) sockets are refused, except for the browser helper and Chromium. It needs Linux
+and uv's folder. Local (Unix) sockets are refused, except for the browser helper and Chromium. The helper may also
+read Hermes' own browser and tool code, and Chromium may write to `/proc`, where it sets up its own sandbox for web
+pages. The lock needs Linux
 6.2 or newer on x86_64 or ARM64; without it commands don't run. No person outside the project has
 reviewed it.
 

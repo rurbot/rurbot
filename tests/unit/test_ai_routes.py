@@ -34,27 +34,92 @@ def _st(**model):
 
 
 # ---------------------------------------------------------------- one eligibility rule for every route
-def test_opencode_go_is_chat_only():
+def test_opencode_go_does_chat_and_memory_but_no_gateway_or_worker():
     go = providers.get("opencode-go")
-    assert providers.route_problem(go, "chat") == ""
-    assert providers.route_problem(go, "memory")
+    assert providers.route_problem(go, "chat") == "" and providers.route_problem(go, "memory") == ""
     assert "directly" in providers.route_problem(go, "gateway")
     assert "directly" in providers.route_problem(go, "worker")
     assert providers.route_problem(providers.get("deepseek"), "memory") == ""
 
 
-def test_memory_route_never_uses_a_service_that_forbids_it(home):
-    st = _st(provider="opencode-go", model="m")
-    st["memory"]["llm_provider"] = ""  # an older install's "same as chat"
-    assert server.memory_route(st)[0] is None
-    st["memory"]["llm_provider"] = "opencode-go"  # even if written explicitly
-    assert server.memory_route(st)[0] is None
+@pytest.mark.parametrize("pid", [p.id for p in providers.beginner_list()])
+def test_every_service_in_the_list_can_also_do_the_memory(home, pid):
+    p = providers.get(pid)
+    opts = setup.SetupOptions(non_interactive=True, base_url="http://10.0.0.5:9/v1" if pid == "custom" else "")
+    mem = setup.plan_memory(home, _st(), p, "chat-m", "mem-m", "k" if p.needs_key else "", opts)
+    assert mem[0] == pid and mem[1] == "mem-m"
+    st = _st(provider=pid, model="chat-m")
+    st["memory"].update(llm_provider=pid, llm_model="mem-m", llm_base_url=mem[2])
+    route = server.memory_route(st)
+    assert route[0].id == pid
+    env = providers.hindsight_llm_env(*route, mem[3])
+    assert env["HINDSIGHT_API_LLM_PROVIDER"] not in ("", "none") and env["HINDSIGHT_API_LLM_MODEL"] == "mem-m"
 
 
-def test_explicit_memory_provider_is_checked(home):
-    opts = setup.SetupOptions(non_interactive=True, memory_provider="opencode-go", memory_model="m")
-    with pytest.raises(RurbotError, match="memory"):
+@pytest.mark.parametrize("url,engine", [("https://api.minimax.io/anthropic", "anthropic"),
+                                        ("https://api.moonshot.ai/v1", "openai")])
+def test_other_services_hermes_knows_do_the_memory_at_their_own_address(home, url, engine):
+    p = providers.from_hermes_registry("x", "X", "X_KEY", url)
+    assert providers.route_problem(p, "memory") == ""
+    env = providers.hindsight_llm_env(p, "m", "", "k")
+    assert (env["HINDSIGHT_API_LLM_PROVIDER"], env["HINDSIGHT_API_LLM_BASE_URL"]) == (engine, url)
+
+
+def test_a_key_never_goes_to_openai_because_an_address_is_unknown(home, monkeypatch):
+    p = providers.from_hermes_registry("azure-foundry", "Azure", "AZ_KEY", "")
+    assert "address" in providers.route_problem(p, "memory")
+    monkeypatch.setattr(hermes, "registry_entry", lambda *a: {"auth_type": "api_key", "label": "Azure", "key_env": "AZ_KEY"})
+    with pytest.raises(RurbotError, match="address"):
+        setup.plan_memory(home, _st(), providers.get("deepseek"), "a", "a", "k",
+                          setup.SetupOptions(non_interactive=True, memory_provider="hermes:azure-foundry",
+                                             memory_model="m"))
+
+
+def test_memory_keeps_the_address_of_your_own_service(home):
+    for pid, url in (("custom", "https://ai.example/v1"), ("ollama", "http://192.0.2.7:11434/v1")):
+        mem = setup.plan_memory(home, _st(), providers.get(pid), "m", "m", "k",
+                                setup.SetupOptions(non_interactive=True, base_url=url))
+        assert mem[2] == url
+        st = _st(provider="anthropic", model="c")  # chat moved on, memory stayed
+        st["memory"].update(llm_provider=pid, llm_model="m", llm_base_url=mem[2])
+        assert providers.hindsight_llm_env(*server.memory_route(st), "k")["HINDSIGHT_API_LLM_BASE_URL"] == url
+
+
+def test_memory_does_not_take_your_own_service_without_its_address(home):
+    opts = setup.SetupOptions(non_interactive=True, memory_provider="custom", memory_model="m")
+    with pytest.raises(RurbotError, match="address"):  # its key would go to OpenAI
         setup.plan_memory(home, _st(), providers.get("deepseek"), "a", "a", "k", opts)
+
+
+def test_a_new_key_for_the_same_service_reaches_memory_too(home):
+    st = _st(provider="opencode-go", model="m")
+    st["memory"].update(llm_provider="opencode-go", llm_model="mm")
+    assert setup.plan_memory(home, st, providers.get("opencode-go"), "m", "x", "new-key",
+                             setup.SetupOptions(non_interactive=True)) == ("opencode-go", "mm", "", "new-key")
+    assert setup.plan_memory(home, st, providers.get("deepseek"), "m", "x", "other",
+                             setup.SetupOptions(non_interactive=True)) == ("opencode-go", "mm", "", None)
+
+
+def test_a_new_key_never_goes_to_the_old_address(home):
+    st = _st(provider="custom", model="m", base_url="https://old.example/v1")
+    st["memory"].update(llm_provider="custom", llm_model="mm", llm_base_url="https://old.example/v1")
+    p, new = providers.get("custom"), "https://new.example/v1"
+    kept = setup.plan_memory(home, st, p, "m", "x", "new-key", setup.SetupOptions(non_interactive=True, base_url=new))
+    assert kept == ("custom", "mm", "https://old.example/v1", None)
+
+
+def test_memory_uses_the_chosen_model_when_the_service_has_no_known_small_one(home, monkeypatch):
+    monkeypatch.setattr(hermes, "model_ids", lambda p, hp: ["aaa-first", "my-choice"])
+    p = providers.from_hermes_registry("x", "X", "X_KEY", "https://x.example/v1")
+    assert setup.choose_models(home, p, setup.SetupOptions(model="my-choice")) == ("my-choice", "my-choice")
+
+
+def test_choosing_the_same_service_again_keeps_the_model(home, monkeypatch):
+    monkeypatch.setattr(hermes, "model_ids", lambda p, hp: ["deepseek-v4.1-flash", "kimi-k3"])
+    go = providers.get("opencode-go")
+    assert setup.choose_models(home, go, setup.SetupOptions(), "kimi-k3")[0] == "kimi-k3"
+    assert setup.choose_models(home, go, setup.SetupOptions(), "gone")[0] == "deepseek-v4.1-flash"
+    assert setup.choose_models(home, go, setup.SetupOptions(), "kimi-k3")[1] == "deepseek-v4.1-flash"
 
 
 def test_worker_refuses_go(home):
@@ -100,13 +165,131 @@ def test_migration_pins_same_as_chat(home):
     state_mod.save(home.state_file, st)
     sm.migrate_legacy(home)
     got = state_mod.load(home.state_file)["memory"]
-    assert got["llm_provider"] == "none" and got["unextracted_since"].startswith("1970")
+    assert got["llm_provider"] == "opencode-go"
+    st["memory"]["llm_provider"] = "none"  # an explicit "none" stays: an update never switches extraction on
+    state_mod.save(home.state_file, st)
+    sm.migrate_legacy(home)
+    assert state_mod.load(home.state_file)["memory"]["llm_provider"] == "none"
 
 
 def test_blank_local_memory_model_refused(home):
     opts = setup.SetupOptions(non_interactive=True, memory_provider="ollama", memory_model=" ")
     with pytest.raises(RurbotError, match="memory model"):
         setup.plan_memory(home, _st(), providers.get("deepseek"), "d", "", "k", opts)
+
+
+# ---------------------------------------------------------------- memory's AI is tried; another only if it fails
+class _Setup:
+    """run_setup with the outside world replaced: what was connected, and what the memory engine answers."""
+
+    def __init__(self, home, monkeypatch, problems, answers=None):
+        self.connected, self.said = [], []
+        home.hermes_bin.parent.mkdir(parents=True, exist_ok=True)
+        home.hermes_bin.write_text("")
+        problems = iter(problems)
+        monkeypatch.setattr(setup, "verify_key", lambda *a: None)
+        monkeypatch.setattr(setup, "live_test", lambda p: None)
+        monkeypatch.setattr(hermes, "configure", lambda *a, **k: None)
+        monkeypatch.setattr(setup, "_refresh_dependents", lambda *a: None)
+        monkeypatch.setattr(setup, "connect_memory", self._connect)
+        monkeypatch.setattr(server, "llm_problem", lambda p, st: next(problems))
+        monkeypatch.setattr(server, "ensure_running", lambda *a, **k: None)
+        monkeypatch.setattr("rurbot.spending.prepare", lambda paths, st, p, m, b, mem, *a: mem)
+        for name in ("warn", "say"):
+            monkeypatch.setattr(setup, name, lambda text, *a: self.said.append(text))
+        if answers is not None:
+            answers = iter(answers)
+            monkeypatch.setattr(setup, "interactive", lambda o: True)
+            monkeypatch.setattr(setup, "_ask", lambda q, d="": next(answers))
+            monkeypatch.setattr("getpass.getpass", lambda q: "typed-key")
+            monkeypatch.setattr(providers, "check_key", lambda *a, **k: (providers.KeyCheck.OK, "ok"))
+        monkeypatch.setenv("OPENCODE_GO_API_KEY", "go-key")
+
+    def _connect(self, paths, st, mem):
+        self.connected.append(mem)
+        st["memory"].update(llm_provider=mem[0], llm_model=mem[1], llm_base_url=mem[2])
+        state_mod.save(paths.state_file, st)
+
+
+def test_memory_uses_the_main_service_without_asking(home, monkeypatch):
+    s = _Setup(home, monkeypatch, [""], answers=[])
+    setup.run_setup(setup.SetupOptions(provider="opencode-go"))
+    assert s.connected == [("opencode-go", "deepseek-v4.1-flash", "", "go-key")]
+    assert any("coding agents" in x for x in s.said)  # what OpenCode says about it is told, once
+
+
+def test_another_memory_service_is_offered_only_when_the_main_one_fails(home, monkeypatch):
+    s = _Setup(home, monkeypatch, ["it refused the key", ""], answers=["1", "5"])  # another service; the fifth
+    monkeypatch.setattr(hermes, "model_ids", lambda p, hp: ["deepseek-flash"] if hp == "deepseek" else [])
+    setup.run_setup(setup.SetupOptions(provider="opencode-go"))
+    assert [m[0] for m in s.connected] == ["opencode-go", "deepseek"]
+    assert s.connected[1][3] == "typed-key" and any("refused the key" in x for x in s.said)
+    assert state_mod.load(home.state_file)["model"]["provider"] == "opencode-go"
+
+
+def test_without_a_terminal_a_failing_main_service_leaves_memory_without_ai_and_says_so(home, monkeypatch):
+    s = _Setup(home, monkeypatch, ["it didn't answer in time"])
+    setup.run_setup(setup.SetupOptions(provider="opencode-go", non_interactive=True))
+    assert [m[0] for m in s.connected] == ["opencode-go", "none"]
+    assert any("didn't answer in time" in x and "--memory-provider" in x for x in s.said)
+
+
+def test_a_memory_service_you_named_yourself_is_not_replaced_silently(home, monkeypatch):
+    s = _Setup(home, monkeypatch, ["it refused the key"])
+    st = _st(provider="opencode-go", model="m")
+    st["memory"]["llm_provider"] = "none"
+    state_mod.save(home.state_file, st)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "d")
+    with pytest.raises(RurbotError, match="refused the key"):
+        setup.run_setup(setup.SetupOptions(provider="opencode-go", memory_provider="deepseek", memory_model="x",
+                                           non_interactive=True))
+    assert state_mod.load(home.state_file)["memory"]["llm_provider"] == "none" and s.connected
+
+
+def test_memory_alone_can_be_changed_without_naming_the_chat_service(home, monkeypatch):
+    s = _Setup(home, monkeypatch, [""])
+    st = _st(provider="opencode-go", model="kimi-k3")
+    st["memory"]["llm_provider"] = "none"
+    state_mod.save(home.state_file, st)
+    setup.run_setup(setup.SetupOptions(memory_provider="opencode-go", non_interactive=True))
+    now = state_mod.load(home.state_file)
+    assert s.connected[0][0] == "opencode-go" and now["model"]["model"] == "kimi-k3"
+
+
+def test_a_memory_key_on_stdin_is_not_tried_on_the_chat_service(home, monkeypatch):
+    s = _Setup(home, monkeypatch, [""])
+    st = _st(provider="opencode-go", model="kimi-k3")
+    st["memory"]["llm_provider"] = "opencode-go"
+    state_mod.save(home.state_file, st)
+    monkeypatch.setattr(setup, "_STDIN_LINES", None)
+    monkeypatch.setattr("sys.stdin", io.StringIO("deepseek-key\n"))
+    tried = []
+    monkeypatch.setattr(setup, "verify_key", lambda p, k, *a: tried.append((p.id, k)))
+    setup.run_setup(setup.SetupOptions(memory_provider="deepseek", memory_model="x", key_stdin=True, non_interactive=True))
+    assert tried == [("opencode-go", "go-key"), ("deepseek", "deepseek-key")] and s.connected[0][3] == "deepseek-key"
+
+
+def test_running_setup_again_asks_before_a_memory_without_ai_gets_one(home, monkeypatch):
+    for answer, want in (("yes", "opencode-go"), ("no", "none")):
+        st = _st(provider="opencode-go", model="m")
+        st["memory"]["llm_provider"] = "none"
+        state_mod.save(home.state_file, st)
+        _Setup(home, monkeypatch, [""], answers=[answer])
+        setup.run_setup(setup.SetupOptions(provider="opencode-go"))
+        assert state_mod.load(home.state_file)["memory"]["llm_provider"] == want
+
+
+def test_the_memory_engine_is_asked_whether_its_ai_answers(home, monkeypatch):
+    st = _st(provider="opencode-go", model="m")
+    st["memory"]["llm_provider"] = "opencode-go"
+    answers = iter(["timeout", "connected"])
+    fake = type("H", (), {"llm_health": lambda self, bank: next(answers)})()
+    monkeypatch.setattr(server, "client", lambda *a, **k: fake)
+    monkeypatch.setattr(server.time, "sleep", lambda s: None)
+    assert server.llm_problem(home, st) == ""  # a slow first answer (a model still loading) is tried again
+    answers = iter(["auth_failed"])
+    assert "key" in server.llm_problem(home, st)
+    assert server.build_env(home, st, "k", "t")["HINDSIGHT_API_ENABLE_BANK_LLM_HEALTH"] == "true"
 
 
 # ---------------------------------------------------------------- keys and models
@@ -239,6 +422,22 @@ def test_storing_without_extraction_is_noted(home, monkeypatch):
     monkeypatch.setattr(server, "build_env", lambda *a: {"X": "1"})
     server.configure(home, st)
     assert st["memory"]["unextracted_since"]
+
+
+@pytest.mark.parametrize("stored", [[], [{"id": "before", "updated_at": "2026-12-02T00:00:00Z"}]])
+def test_conversations_after_memory_got_its_service_are_not_waiting(home, monkeypatch, capsys, stored):
+    """Every install starts without a service, so all later conversations counted as waiting and were sent twice."""
+    st = _st(provider="deepseek", model="d")
+    st["memory"].update(llm_provider="none", unextracted_since="2026-12-01T00:00:00+00:00")
+    hs = _FakeHS(list(stored))
+    hs.health = lambda: True
+    monkeypatch.setattr(server, "configure", lambda *a, **k: True)
+    monkeypatch.setattr(server, "ensure_running", lambda *a, **k: hs)
+    monkeypatch.setattr(ops, "ensure_bank", lambda *a: None)
+    setup.connect_memory(home, st, ("deepseek", "d", "", "k"))
+    assert ("1 conversations and pages were stored" in capsys.readouterr().out) == bool(stored)
+    hs.docs.append({"id": "later", "updated_at": "2026-12-09T00:00:00Z"})
+    assert ops.unextracted(hs, state_mod.load(home.state_file)) == [d["id"] for d in stored]
 
 
 # ---------------------------------------------------------------- doctor: configured is not answering

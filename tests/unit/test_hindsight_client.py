@@ -59,6 +59,23 @@ def test_transfer_export_downloads_from_result_url():
     assert make(handler).transfer_export("rurbot") == b"ZIPDATA"
 
 
+def test_wait_idle_sees_work_that_follows_other_work(monkeypatch):
+    """Storing a conversation is followed by summarising it: one quiet moment in between doesn't count."""
+    monkeypatch.setattr("rurbot.hindsight.time.sleep", lambda s: None)
+    answers = iter([(0, 1), (0, 0), (1, 0), (0, 0), (0, 0)])
+    now, rounds = {}, []
+
+    def handler(req: httpx.Request):
+        if req.url.params["status"] == "pending":
+            now["pending"], now["processing"] = next(answers)
+            rounds.append(1)
+        return httpx.Response(200, json={"total": now[req.url.params["status"]], "operations": []})
+
+    assert make(handler).wait_idle("rurbot") and len(rounds) == 5
+    answers = iter([(1, 0)] * 9)
+    assert make(handler).wait_idle("rurbot", timeout=0) is False
+
+
 def test_invalidate_batches_of_1000():
     bodies = []
 

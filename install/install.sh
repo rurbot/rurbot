@@ -103,7 +103,7 @@ need_tools() {  # git keeps the history of your memory files; curl is used by th
   [ -z "$missing" ] && return 0
   say "rurbot needs:$missing"
   # shellcheck disable=SC2086
-  install_packages $missing || die "please install$missing, then run this again"
+  install_packages $missing || die "please install$missing, then run this again. If you can't use sudo on this computer, ask whoever manages it to install$missing; rurbot itself needs no administrator rights"
 }
 
 install_packages() {  # install_packages NAME...: with the system's package manager, after asking

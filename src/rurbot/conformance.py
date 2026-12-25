@@ -132,7 +132,7 @@ def run(paths: Paths, st: dict[str, Any], include_forget: bool = True) -> int:
         before = st["memory"]["generation"]
         res = ops.rebuild(paths, st, hs, prune_old=False)
         ok_recall = any(code in (r.get("text") or "") for r in hs.recall(bank, f"test project codename {code}"))
-        return (st["memory"]["generation"] == before + 1 and ok_recall,
+        return (st["memory"]["generation"] > before and ok_recall,  # more than one up when an earlier try left a bank
                 f"{res['bank']} restored {res['memories']} memories; recall after rebuild: {ok_recall}")
     test("substrate: rebuild from snapshot (no LLM)", rebuild)
 

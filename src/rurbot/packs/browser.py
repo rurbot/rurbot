@@ -25,10 +25,15 @@ def verify(paths, st):
     """Hermes' own browser tool opens a page and reads it back (no network needed)."""
     page = "data:text/html,<title>BROWSER-OK</title><p>rurbot browser check</p>"
     probe = f"new_tab({page!r})\nwait_for_load()\nprint('TITLE=' + str(js('document.title')))"
-    code = ("import json\nfrom tools.browser_use_cli import browser_exec\n"
+    code = ("import json, os\n"
+            # the app's sessions ask before a script runs; this one is rurbot's own and the user just approved the pack
+            "for f in ('HERMES_GATEWAY_SESSION', 'HERMES_EXEC_ASK'): os.environ.pop(f, None)\n"
+            "from hermes_cli.plugins import discover_plugins\n"
+            "discover_plugins()\n"  # rurbot's lock around the browser, as when the assistant uses it
+            "from tools.browser_use_cli import browser_exec\n"
             f"r = browser_exec(code={probe!r}, session='rurbot-check', timeout_s=120)\n"
             "text = r if isinstance(r, str) else json.dumps(r)\n"
-            "print(json.dumps({'text': text[-600:]}))")
+            "print(json.dumps({'text': text}))")
     try:
         r = json.loads(hermes._hermes_py(paths, code, timeout=180) or "{}")
     except ValueError:
@@ -40,7 +45,14 @@ def verify(paths, st):
         return False, ("the browser can't start: this system lacks libraries a desktop Linux normally has ("
                        + ", ".join(missing[:6]) + (" …" if len(missing) > 6 else "") + "). On Ubuntu or Debian: "
                        "sudo apt install " + " ".join(DESKTOP_LIBS) + ", then add the pack again")
-    return False, f"Hermes' browser couldn't open a test page: {(r.get('text') or 'no answer').strip()[-160:]}"
+    return False, f"Hermes' browser couldn't open a test page: {_reason(r.get('text') or 'no answer')}"
+
+
+def _reason(text: str) -> str:
+    """The first line and Chromium's own FATAL line; what follows is a crash trace."""
+    lines = [ln.strip() for ln in text.replace("\\n", "\n").splitlines() if ln.strip()]
+    fatal = [ln for ln in lines[1:] if "FATAL" in ln]
+    return " ".join(ln[:240] for ln in (*lines[:1], *fatal[:1]))
 
 
 def page_read(output: str) -> bool:

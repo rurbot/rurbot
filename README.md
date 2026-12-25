@@ -15,10 +15,10 @@ rurbot is a thin layer over open-source parts:
 - [Hindsight](https://github.com/vectorize-io/hindsight): long-term memory.
 - A memory folder you own: plain text files with their history in git.
 
-> **Early test version (0.1.0a2), Linux only.** Try it with data you can afford to lose, and don't rely on it as
+> **Early test version (0.1.0a3), Linux only.** Try it with data you can afford to lose, and don't rely on it as
 > your only copy of anything. Reviews before this release found ways to lose data and incomplete recovery. The ones
 > we know of are fixed or the feature is switched off, but there may be more. This version was tested in fresh
-> containers, but not yet on a physical computer (see [Known limits](#known-limits)).
+> containers; on a physical computer it has had one user so far (see [Known limits](#known-limits)).
 
 ## Install
 
@@ -42,13 +42,15 @@ there.
 
 The installer asks which AI service to use. You then paste an API key (it is checked right away), approve a code
 in your browser (ChatGPT plan), or point it at a model on your computer. If `git` or `curl` is missing, it offers
-to install them, which asks for your password.
+to install them, which asks for your password. Ubuntu also asks for it once, to switch on the app's
+protection. Nothing else in the installation needs administrator rights. If you can't use `sudo` on your computer,
+ask whoever manages it to install `git` and `curl` first (Linux Mint comes without `git`).
 
 The first conversation asks the rest: what to call you and the assistant, what you'll use it for, your rules, how
 to handle updates, and whether to set up a backup. You can change these later by asking.
 
 **You need:**
-- Linux on a normal PC (x86_64). Only Ubuntu 24.04 has been tested. ARM64 has download entries but is untested.
+- Linux on a normal PC (x86_64). Tested on Ubuntu 24.04; one user has it on Linux Mint 27. ARM64 has download entries but is untested.
 - Linux version 6.2 or newer (the "kernel"; `uname -r` shows it). On an older one the assistant can talk, but it
   cannot run any commands.
 - 8 GB of free disk space (about 6 GB if you leave out the voice pack). A repair of an existing install needs 2 GB.
@@ -69,13 +71,17 @@ Run these from the source folder. API keys come from the environment or standard
 ```bash
 bash install/install.sh --source "$PWD" --advanced    # ask the first-conversation questions up front
 OPENCODE_GO_API_KEY=... bash install/install.sh --source "$PWD" --non-interactive --provider opencode-go \
-    --memory-provider deepseek --memory-key-env DEEPSEEK_API_KEY --packs search,browser,coding
+    --packs search,browser,coding
 bash install/install.sh --source "$PWD" --non-interactive --defer-provider   # choose the service later
 ```
 
-The memory can use a different AI service than the assistant (`--memory-provider`), or `none` to keep
-conversations without extracting facts from them. OpenCode Go's terms don't allow memory extraction, so with Go
-you have to pick a second service, a local model, or `none`.
+The memory uses the same AI service as the assistant. Setup tries it, and offers another service, a local model or
+`none` only if it doesn't work. To choose yourself, add `--memory-provider deepseek --memory-key-env DEEPSEEK_API_KEY`,
+or `--memory-provider none` to keep conversations without extracting facts from them. Later, change it in rurbot
+Repair under "Memory uses".
+
+OpenCode says its Go plan is designed for coding agents and similar requests, and doesn't say whether a memory may use
+its chat models. If OpenCode ever objects, choose another service for the memory.
 
 ## Use
 
@@ -137,7 +143,7 @@ in the conversation.
 |---|---|---|
 | Your messages, plus what the assistant recalls about you and what its tools read | your AI service | every time it answers |
 | Conversations and wiki pages | the memory's AI service (the same one unless you chose another; `none` sends nothing for this) | after chats and in the nightly job |
-| Search words and page addresses | search engines, search services and the sites visited | when it searches or reads the web |
+| Search words and page addresses | search engines, search and page-reading services, and the sites visited | when it searches or reads the web |
 | Text to be read aloud, **without the voice pack** | Microsoft's online Edge voice service (Hermes' default) | when you have a reply spoken |
 | Encrypted backups | the location you chose | when you set one up, then daily and on request |
 | Messages | the messaging service (such as Telegram) | only if you connect one |
@@ -146,6 +152,8 @@ in the conversation.
 
 - **Web search:** with the `search` pack, searches go through DuckDuckGo-style engines (the `ddgs` library) or your
   SearXNG. If a search fails, it fails: rurbot switches off Hermes' silent change to other search companies.
+  Pages are read through Firecrawl's free public service, which sees their addresses; the `browser` pack opens
+  pages directly.
   Without the pack, Hermes picks a free public service itself (such as Exa, Parallel, Firecrawl or Keenable).
 - **Downloads:** the main parts are pinned to tested versions, and several are checked against checksums. Not
   every library they pull in is pinned by rurbot.
@@ -266,9 +274,12 @@ is lost with the computer.
 OpenCode Go (DeepSeek) for chat and a small Ollama model; the other services in the list were not tried with real
 accounts.
 
-**Not tested:** a physical computer (the app's password prompt, the nightly job and a restart were tested on a
-virtual one, with the XFCE desktop), GNOME and Wayland,
-ChatGPT-plan sign-in, a microphone, other Linux distributions, ARM64, and first-time users working alone.
+One user has installed the version before this one on a physical computer with Linux Mint 27: the installation, the
+app and the chat worked, and the problems reported from there are fixed in this version (see the
+[changelog](CHANGELOG.md)). The fixes themselves were tested in containers.
+
+**Not tested:** the app's password prompt, the nightly job and a restart on a physical computer (they were tested on a
+virtual one, with the XFCE desktop), GNOME and Wayland, ChatGPT-plan sign-in, a microphone, other Linux distributions, ARM64, and first-time users working alone.
 
 - Linux only. There is Windows and macOS code, but it is untested; the installers refuse to run there unless a
   tester overrides it.

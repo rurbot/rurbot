@@ -4,6 +4,26 @@ SPDX-License-Identifier: GPL-3.0-or-later
 -->
 # Changelog
 
+## 0.1.0a3
+
+Released on 25 December 2026. Fixes for what the first people who installed rurbot reported.
+
+- **Memory uses your main AI service**, OpenCode Go included, without a second key. Setup tries it, and offers another
+  service, a local model or none only if it doesn't work. If your memory has no AI service now, choose one in rurbot
+  Repair under "Memory uses"; `rurbot memory extract` then processes what was stored meanwhile.
+- **Browser pack:** the browser starts on Linux Mint and other systems where it sets up its own sandbox. rurbot's lock
+  used to get in its way, and in the way of the helper that controls the browser. Adding the pack now tests the browser
+  exactly as the assistant uses it.
+- **Voice pack:** installs again. The speech recognition model is downloaded from an address whose files can't change.
+- **Search pack:** the assistant can read the pages it finds. An update corrects this for installed packs.
+- **Updates and memory snapshots** wait for conversations that are still being processed, so their facts are included.
+  Before, an update could be refused because a fact arrived at the wrong moment.
+- `rurbot memory extract` processes only what was stored while memory had no AI service, and doesn't send later
+  conversations a second time.
+- When one of several packs can't be added, the others still are, and the message says why.
+- `rurbot self set memory.model` says so when memory has no AI service, or when the model doesn't work.
+- Choosing the same AI service again keeps the model you use, and a new key for it reaches the memory too.
+
 ## 0.1.0a2 (first public release, Linux)
 
 An early test version, released on 24 December 2026. What it does:

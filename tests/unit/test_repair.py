@@ -5,6 +5,7 @@ the page's own token and origin, and keys never reach a command line."""
 import http.client
 import json
 import threading
+from pathlib import Path
 from http.server import ThreadingHTTPServer
 
 import pytest
@@ -88,8 +89,8 @@ def test_overview_offers_services_and_marks_memory_limits(srv):
     status, _, out = req(srv, "GET", "/api/overview", {"Cookie": cookie})
     o = json.loads(out)
     assert status == 200 and o["checks"] and "app_open" in o
-    go = [x for x in o["services"] if x["id"] == "opencode-go"]
-    assert go and go[0]["memory_allowed"] is False  # chat-only service is never offered for memory
+    assert "opencode-go" in [x["id"] for x in o["services"]]  # the page offers every service for memory too
+    assert "memory_allowed" not in (Path(repair.__file__).parent / "data/repair.html").read_text()
 
 
 def test_setup_action_checks_every_value():

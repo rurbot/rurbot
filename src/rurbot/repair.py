@@ -47,10 +47,10 @@ class Session:
 
 
 def services() -> list[dict[str, Any]]:
-    """The AI services the page offers, with what each needs and where memory may use it."""
+    """The AI services the page offers, with what each needs."""
     from . import spending
     return [{"id": p.id, "label": p.label, "blurb": p.blurb, "group": p.group, "signin": p.signin,
-             "needs_key": p.needs_key, "key_url": p.key_url, "memory_allowed": p.memory_allowed and not p.agents_only,
+             "needs_key": p.needs_key, "key_url": p.key_url,
              "local": p.local, "metered": spending.is_metered(p)}
             for p in providers.beginner_list() if p.group != "advanced"]
 

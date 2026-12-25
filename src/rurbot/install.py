@@ -257,7 +257,7 @@ def run_install(opts: Options) -> int:
     restore_mod.reattach_chats(paths)
     hermes.write_soul(paths, st)
     from . import packs, selfmanage, spending
-    packs.refresh_skills(paths, st)
+    packs.refresh_installed(paths, st)
     spending.refresh(paths, st)
     selfmanage.install_guard(paths)
     ok(f"{n_skills} rurbot skills available to the agent")

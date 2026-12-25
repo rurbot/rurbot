@@ -194,11 +194,11 @@ def test_browser_check_reads_the_title_line_only():
 def test_search_check_needs_real_results(home, monkeypatch):
     from rurbot.packs import search
     monkeypatch.setattr(hermes, "_hermes_py", lambda p, code, timeout=0: json.dumps(
-        {"ok": True, "n": 0, "first": "", "error": ""}))
+        {"search": {"ok": True, "n": 0, "first": "", "error": ""}, "read": {"ok": True}}))
     good, detail = search.verify(home, {})
     assert not good and "found nothing" in detail
     monkeypatch.setattr(hermes, "_hermes_py", lambda p, code, timeout=0: json.dumps(
-        {"ok": True, "n": 3, "first": "https://kernel.org", "error": ""}))
+        {"search": {"ok": True, "n": 3, "first": "https://kernel.org", "error": ""}, "read": {"ok": True}}))
     good, detail = search.verify(home, {})
     assert good and "found 3 results" in detail
 
@@ -355,7 +355,124 @@ def test_an_update_gives_installed_packs_the_new_instructions(home):
     st = state_mod.load(home.state_file)
     st["packs"]["installed"] = ["sysadmin"]
     _common.write_skill(home, "sysadmin", "linux-admin", "old")
-    packs.refresh_skills(home, st)
+    packs.refresh_installed(home, st)
     base = home.home / "skills-packs"
     assert "locked space" in (base / "sysadmin/linux-admin/SKILL.md").read_text()
     assert not (base / "coding").exists()
+
+
+# ---------------------------------------------------------------- found by the first person who installed it
+@pytest.fixture
+def several(home, monkeypatch):
+    """Packs a, bad, needs-bad and b."""
+    from rurbot import datarepo
+    monkeypatch.setattr(datarepo, "is_repo", lambda p: False)
+    real, made = packs.load, {}
+    for name, good, needs in (("a", True, []), ("bad", False, []), ("needs-bad", True, ["bad"]), ("b", True, [])):
+        m = types.ModuleType(name)
+        m.NAME, m.SUMMARY, m.SIZE, m.PLATFORMS, m.REQUIRES = name, "t", "0", {"linux", "darwin", "windows"}, needs
+        m.install = m.remove = lambda p, st: None
+        m.verify = lambda p, st, good=good: (good, "fine" if good else "the browser crashed")
+        made[name] = m
+        monkeypatch.setitem(packs.MODULES, name, name)
+    monkeypatch.setattr(packs, "load", lambda n: made.get(n) or real(n))
+    return home
+
+
+def test_one_pack_that_fails_does_not_stop_the_others(several):
+    with pytest.raises(RurbotError) as e:
+        sm.pack_add(several, ["a", "bad", "needs-bad", "b"])
+    assert packs.installed(state_mod.load(several.state_file)) == ["a", "b"]
+    text = str(e.value)
+    assert "installed: a, b" in text and "the browser crashed" in text and "needs the bad pack" in text
+    last = sm._status_notes(several)["packs_last"]
+    assert last["ok"] is False and last["installed"] == ["a", "b"] and set(last["failed"]) == {"bad", "needs-bad"}
+
+
+def test_nothing_more_is_added_when_a_failed_pack_could_not_be_put_back(several, monkeypatch):
+    monkeypatch.setattr(sm, "_put_back", lambda paths, tx: ["config.yaml"])
+    with pytest.raises(RurbotError, match="could not be put back"):
+        sm.pack_add(several, ["bad", "b"])
+    assert packs.installed(state_mod.load(several.state_file)) == []
+
+
+def test_a_browser_that_crashes_says_so_at_the_start(home, monkeypatch):
+    from rurbot.packs import browser
+    said = ("The local browser could not be started: Chromium exited with code -6 during startup.\n"
+            + "#1 0x55d0 trace\n" * 80 + " trp: 0000000000000000 msk: 0000000000000000\n[end of stack trace] Run `hermes tools`")
+    monkeypatch.setattr(hermes, "_hermes_py", lambda p, code, timeout=0: json.dumps({"text": said}))
+    monkeypatch.setattr(browser, "_missing_libraries", lambda p: [])
+    good, detail = browser.verify(home, {})
+    assert not good and "exited with code -6" in detail and "trace" not in detail
+
+
+def test_the_browser_check_runs_inside_the_lock_like_real_use(home, monkeypatch):
+    """Without it the check said "works" on a computer where the assistant's own browser then crashed."""
+    from rurbot.packs import browser
+    ran = []
+    monkeypatch.setattr(hermes, "_hermes_py", lambda p, code, timeout=0: ran.append(code) or json.dumps({"text": "TITLE=BROWSER-OK"}))
+    assert browser.verify(home, {})[0]
+    assert ran[0].index("discover_plugins()") < ran[0].index("browser_exec(")
+
+
+def test_the_browser_check_does_not_wait_for_the_chat_ai(home, monkeypatch):
+    """Started from the app, Hermes had its AI judge rurbot's own test page: no AI, no browser."""
+    from rurbot.packs import browser
+    ran = []
+    monkeypatch.setattr(hermes, "_hermes_py", lambda p, code, timeout=0: ran.append(code) or json.dumps({"text": "TITLE=BROWSER-OK"}))
+    browser.verify(home, {})
+    for flag in ("HERMES_GATEWAY_SESSION", "HERMES_EXEC_ASK"):
+        assert flag in ran[0].split("discover_plugins")[0]
+
+
+def test_voice_model_files_come_from_an_address_that_cannot_change(home, monkeypatch):
+    import hashlib
+    import re
+    from rurbot.packs import voice
+    stt = voice.MODELS["stt"]
+    assert re.search(r"huggingface\.co/[^/]+/[^/]+/resolve/[0-9a-f]{40}$", stt["url"])
+    body = b"model"
+    monkeypatch.setitem(voice.MODELS, "stt", {**stt, "files": dict.fromkeys(stt["files"], hashlib.sha256(body).hexdigest())})
+    got = []
+
+    def fetch(url, dest, sha, timeout=0):
+        got.append(url)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(body)
+    monkeypatch.setattr(voice, "fetch", fetch)
+    d = voice._model(home, "stt")
+    assert sorted(f.name for f in d.iterdir()) == sorted(stt["files"]) and all(u.startswith(stt["url"]) for u in got)
+    (d / "tokens.txt").write_bytes(b"cut off")  # a damaged or older file is fetched again, a good one isn't
+    got.clear()
+    voice._model(home, "stt")
+    assert [u.rsplit("/", 1)[-1] for u in got] == ["tokens.txt"]
+
+
+def test_search_pack_names_a_page_reader_hermes_has(home, monkeypatch):
+    from rurbot.packs import search
+    monkeypatch.delenv("RURBOT_SEARXNG_URL", raising=False)
+    st = state_mod.load(home.state_file)
+    search.install(home, st)
+    assert _cfg(home)["web"]["extract_backend"] == "firecrawl"
+    answers = {"search": {"ok": True, "n": 3, "first": "https://kernel.org"}, "read": {"ok": False, "error": "no such reader"}}
+    monkeypatch.setattr(hermes, "_hermes_py", lambda p, code, timeout=0: json.dumps(answers))
+    good, detail = search.verify(home, st)
+    assert good and "no such reader" in detail  # searching works; that reading doesn't is said
+
+
+def test_an_update_repairs_the_page_reader_of_an_installed_search_pack(home, monkeypatch):
+    st = state_mod.load(home.state_file)
+    st["packs"]["installed"] = ["search"]
+    st["packs"]["settings"] = {"search": {"web.extract_backend": {"old_absent": True, "new": "native"}}}
+    state_mod.save(home.state_file, st)
+    hermes.config_set(home, "web.extract_backend", "native")
+    packs.refresh_installed(home, st)
+    assert _cfg(home)["web"]["extract_backend"] == "firecrawl"
+    monkeypatch.setattr(packs.load("search"), "remove", lambda p, st: None)
+    packs.remove(home, state_mod.load(home.state_file), "search", quiet=True)
+    assert "extract_backend" not in _cfg(home)["web"]  # still the pack's setting, so it leaves with it
+    hermes.config_set(home, "web.extract_backend", "tavily")  # the user's own choice is left alone
+    st = state_mod.load(home.state_file)
+    st["packs"]["installed"] = ["search"]
+    packs.refresh_installed(home, st)
+    assert _cfg(home)["web"]["extract_backend"] == "tavily"
