@@ -270,6 +270,9 @@ def apply(paths: Paths, st: dict[str, Any], source: str | None = None,
             return _after_failure(paths, pt, exc)
     _remember_candidate(paths, st, None)
     ok(f"update complete; rollback point {pt.name} kept (rurbot update rollback)")
+    from . import desktop, restore
+    if desktop._running(paths) or restore.inside_background(paths):
+        say('What is open now still runs the version from before. "Restart rurbot" in rurbot Repair (menu) starts the new one.')
     return 0
 
 

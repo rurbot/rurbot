@@ -20,7 +20,7 @@ from typing import Any
 
 from . import state as state_mod
 from .paths import Paths
-from .proc import RurbotError
+from .proc import RurbotError, ok, step, warn
 
 # action id -> (plain label, where it may start, rurbot command). "app": safe while the app is open; "repair":
 # replaces programs or data the running app uses, so only from the Repair page with the app closed.
@@ -32,6 +32,7 @@ ACTIONS: dict[str, tuple[str, str, list[str]]] = {
     "update-check": ("Look for an update", "app", ["update", "check"]),
     "undo": ("Undo this change", "app", ["self", "undo"]),
     "limit": ("Change the monthly limit", "repair", ["self", "set", "spending.monthly_limit"]),
+    "restart": ("Restart rurbot", "repair", ["panel", "_restart"]),
     "repair": ("Repair the installation", "repair", ["install", "--non-interactive", "--no-open"]),
     "update-apply": ("Install the update", "repair", ["update", "apply"]),
     "rollback": ("Go back to before the last update", "repair", ["update", "rollback"]),
@@ -295,6 +296,61 @@ def run_job(paths: Paths, args: list[str]) -> int:
         _save_job(paths, {**j, "state": "done" if ran else "failed", "code": code,
                           "ended": datetime.now(timezone.utc).isoformat()})
     return code
+
+
+def restart(paths: Paths, st: dict[str, Any]) -> int:
+    """Close the app, start every background program again, open the app. The app is never forced to close, and the
+    rest goes on when one part doesn't start."""
+    from . import desktop, restore
+    from .memory import server
+    from .service import ServiceManager
+    was_open = desktop._running(paths)
+    if was_open:
+        step("closing the app (if it asks whether to stop its work, answer there)")
+    if not desktop.quit_app(paths):
+        raise RurbotError("the app is still open, so nothing was restarted. If it asks whether to stop its work, "
+                          "answer there, then try again")
+    problems = []
+    try:
+        restore._stop_background(paths)  # Hermes' gateway outlives the app, which would only connect to it again
+    except (RurbotError, OSError, subprocess.SubprocessError) as exc:
+        problems.append(str(exc))
+    for name in sorted(f.stem for f in paths.run.glob("*.spec")):  # each installed background program has one
+        if name != server.SERVICE:
+            step(f"restarting {name}")
+            try:
+                ServiceManager(paths).start(name)
+            except (RurbotError, OSError, subprocess.SubprocessError) as exc:
+                problems.append(f"{name} didn't start ({exc})")
+    try:
+        server.ensure_running(paths, st, timeout=300, restart=True)
+    except (RurbotError, OSError, subprocess.SubprocessError) as exc:
+        problems.append(f"memory didn't start ({exc})")
+    if (st.get("model") or {}).get("provider"):
+        how = desktop.open_first_conversation(paths, st)
+    else:  # nothing to chat with yet
+        how = desktop.open_app(paths) if was_open else "handed"
+    if how not in ("ready", "handed"):
+        problems.append("the app didn't open")
+    if problems:
+        raise RurbotError("; ".join(problems))
+    ok("rurbot is running again")
+    return 0
+
+
+def after_update(paths: Paths, st: dict[str, Any]) -> None:
+    """Hermes' gateway outlives the app and would go on with the version from before. It ends here, unless the app
+    or the chat that asked for the update is using it: then "Restart rurbot" does it."""
+    from . import desktop, restore
+    from .packs import always_on
+    if desktop._running(paths) or restore.inside_background(paths):
+        return
+    try:
+        restore._stop_background(paths)
+        if (paths.run / f"{always_on.SERVICE}.spec").exists():
+            always_on.refresh(paths, st)
+    except (RurbotError, OSError, subprocess.SubprocessError) as exc:  # the update itself is fine
+        warn(f"{exc}. \"Restart rurbot\" in rurbot Repair tries again")
 
 
 def wait_job(paths: Paths, timeout: float = 3600) -> dict[str, Any]:

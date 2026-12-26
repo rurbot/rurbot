@@ -4,6 +4,20 @@ SPDX-License-Identifier: GPL-3.0-or-later
 -->
 # Changelog
 
+## 0.1.0a5
+
+Released on 27 December 2026.
+
+- rurbot Repair always has a "Restart rurbot" button, whether the app is open or closed. It closes the app, restarts
+  everything that runs in the background and opens the app again. Before, only the app's window was restarted: the
+  assistant itself went on in the background with the version from before an update, until the computer restarted.
+- When a button in Repair can't be used, a message says why and when it works again.
+- An update made with the app closed replaces that background program by itself, also with the always-on pack. If the
+  app or a chat is using it, rurbot says to choose "Restart rurbot".
+- **Voice pack:** installs again. The English voice was replaced where rurbot downloads it, so its check refused the
+  file. It now comes from an address whose files can't change, like the speech recognition since 0.1.0a3. A voice pack
+  you already have isn't affected.
+
 ## 0.1.0a4
 
 Released on 25 December 2026.

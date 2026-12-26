@@ -191,3 +191,152 @@ def test_two_jobs_started_at_the_same_moment(paths, monkeypatch):
         t.join(20)
     assert len(started) == 1 and outcomes.count("started") == 1
     assert any("still running" in o for o in outcomes)
+
+
+@pytest.fixture
+def running(paths, monkeypatch):
+    """Two real background programs, and an app and a memory server that only write down what happens to them."""
+    import sys
+    from rurbot import desktop, restore
+    from rurbot.memory import server
+    from rurbot.service import ServiceManager, ServiceSpec
+    monkeypatch.setenv("RURBOT_SERVICE_BACKEND", "detached")
+    st = state_mod.load(paths.state_file)
+    st["model"]["provider"] = "opencode-go"
+    state_mod.save(paths.state_file, st)
+    paths.run.mkdir(parents=True, exist_ok=True)
+    mgr = ServiceManager(paths)
+    for name in ("gateway", "voice"):
+        mgr.install(ServiceSpec(name=name, command=[sys.executable, "-c", "import time; time.sleep(60)"],
+                                log_file=paths.logs / f"{name}.log"))
+    (paths.run / "memory.spec").write_text("not started here")
+    done = []
+    monkeypatch.setattr(desktop, "_running", lambda p: True)
+    monkeypatch.setattr(desktop, "quit_app", lambda p: done.append("app closed") or True)
+    monkeypatch.setattr(restore, "_stop_background", lambda p: done.append("Hermes' gateway stopped"))
+    monkeypatch.setattr(desktop, "open_first_conversation", lambda p, st: done.append("app opened") or "ready")
+    monkeypatch.setattr(desktop, "open_app", lambda p: done.append("app opened without a chat") or "ready")
+    monkeypatch.setattr(server, "ensure_running", lambda p, st, **k: done.append(("memory", k.get("restart"))))
+    yield done, lambda: [mgr._pid_alive(n) for n in ("gateway", "voice")]
+    for name in ("gateway", "voice"):
+        mgr.uninstall(name)
+
+
+def test_restart_closes_the_app_restarts_all_background_programs_and_opens_the_app(paths, running):
+    done, pids = running
+    before = pids()
+    assert panel.restart(paths, state_mod.load(paths.state_file)) == 0
+    # the app starts a gateway of its own that outlives it: with one running, neither the always-on service nor
+    # the new app would start another, and the old one would go on
+    assert done == ["app closed", "Hermes' gateway stopped", ("memory", True), "app opened"]
+    assert all(before) and all(pids()) and not set(before) & set(pids())  # new processes, both running
+
+
+def test_restart_changes_nothing_while_the_app_stays_open(paths, running, monkeypatch):
+    from rurbot import desktop
+    done, pids = running
+    before = pids()
+    monkeypatch.setattr(desktop, "quit_app", lambda p: False)
+    with pytest.raises(RurbotError, match="still open.*nothing was restarted"):
+        panel.restart(paths, state_mod.load(paths.state_file))
+    assert done == [] and pids() == before
+
+
+def test_restart_opens_the_app_again_and_says_what_did_not_start(paths, running, monkeypatch):
+    from rurbot.memory import server
+
+    def broken(*a, **k):
+        raise RurbotError("no space left")
+    monkeypatch.setattr(server, "ensure_running", broken)
+    (paths.run / "voice.spec").write_text("/no/such/program")
+    done, _ = running
+    with pytest.raises(RurbotError, match="voice.*memory.*no space left"):
+        panel.restart(paths, state_mod.load(paths.state_file))
+    assert done == ["app closed", "Hermes' gateway stopped", "app opened"]
+
+
+def test_restart_opens_the_app_again_when_the_old_gateway_does_not_stop(paths, running, monkeypatch):
+    from rurbot import restore
+
+    def stuck(p):
+        raise RurbotError("Hermes' background service didn't stop")
+    monkeypatch.setattr(restore, "_stop_background", stuck)
+    done, _ = running
+    with pytest.raises(RurbotError, match="didn't stop"):
+        panel.restart(paths, state_mod.load(paths.state_file))
+    assert done == ["app closed", ("memory", True), "app opened"]
+
+
+def test_restart_says_when_the_app_did_not_open(paths, running, monkeypatch):
+    from rurbot import desktop
+    monkeypatch.setattr(desktop, "open_first_conversation", lambda p, st: "failed")
+    with pytest.raises(RurbotError, match="the app didn't open"):
+        panel.restart(paths, state_mod.load(paths.state_file))
+
+
+@pytest.mark.parametrize("was_open", [True, False])
+def test_restart_works_before_an_ai_service_is_chosen(paths, running, monkeypatch, was_open):
+    """open_first_conversation would open a second Repair page here."""
+    from rurbot import desktop
+    done, _ = running
+    monkeypatch.setattr(desktop, "_running", lambda p: was_open)
+    st = state_mod.load(paths.state_file)
+    st["model"]["provider"] = ""
+    assert panel.restart(paths, st) == 0
+    assert ("memory", True) in done and "app opened" not in done
+    assert ("app opened without a chat" in done) is was_open
+
+
+def test_the_restart_button_runs_the_restart(paths, monkeypatch):
+    from rurbot import cli
+    called = []
+    monkeypatch.setattr(panel, "restart", lambda p, st: called.append(p.home) or 0)
+    assert cli.main(panel.command("restart")) == 0 and called == [paths.home]
+    with pytest.raises(RurbotError, match="Repair"):
+        panel.start(paths, "restart")  # the app would close itself
+
+
+@pytest.fixture
+def updated(paths, monkeypatch):
+    """After an update; (what happened, the app is open, the update runs inside the gateway)."""
+    from rurbot import desktop, restore
+    from rurbot.packs import always_on
+    done, now = [], {"open": False, "inside": False}
+    monkeypatch.setattr(desktop, "_running", lambda p: now["open"])
+    monkeypatch.setattr(restore, "inside_background", lambda p: now["inside"])
+    monkeypatch.setattr(restore, "_stop_background", lambda p: done.append("old gateway stopped"))
+    monkeypatch.setattr(always_on, "refresh", lambda p, st: done.append("always-on started"))
+    paths.run.mkdir(parents=True, exist_ok=True)
+    return done, now
+
+
+def test_after_an_update_the_old_gateway_does_not_go_on(paths, updated):
+    done, _ = updated
+    st = state_mod.load(paths.state_file)
+    panel.after_update(paths, st)
+    assert done == ["old gateway stopped"]  # the app starts a new one
+    (paths.run / "gateway.spec").write_text("x")  # the always-on pack is set up on this computer
+    panel.after_update(paths, st)
+    assert done[1:] == ["old gateway stopped", "always-on started"]
+
+
+@pytest.mark.parametrize("used_by", ["open", "inside"])
+def test_an_update_never_stops_the_gateway_somebody_uses(paths, updated, used_by):
+    """An update asked for in a chat runs inside the gateway: stopping that would end the update halfway."""
+    done, now = updated
+    now[used_by] = True
+    (paths.run / "gateway.spec").write_text("x")
+    panel.after_update(paths, state_mod.load(paths.state_file))
+    assert done == []
+
+
+def test_a_gateway_that_does_not_restart_is_no_reason_to_undo_an_update(paths, updated, monkeypatch, capsys):
+    from rurbot.packs import always_on
+
+    def broken(p, st):
+        raise RurbotError("unit is masked")
+    monkeypatch.setattr(always_on, "refresh", broken)
+    (paths.run / "gateway.spec").write_text("x")
+    panel.after_update(paths, state_mod.load(paths.state_file))
+    out = capsys.readouterr()
+    assert "unit is masked" in out.out + out.err and "Restart rurbot" in out.out + out.err

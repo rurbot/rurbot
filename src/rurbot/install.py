@@ -256,10 +256,11 @@ def run_install(opts: Options) -> int:
     hermes.install_memory_plugin(paths, b, st)
     restore_mod.reattach_chats(paths)
     hermes.write_soul(paths, st)
-    from . import packs, selfmanage, spending
+    from . import packs, panel, selfmanage, spending
     packs.refresh_installed(paths, st)
     spending.refresh(paths, st)
     selfmanage.install_guard(paths)
+    panel.after_update(paths, st)  # after all of the above, which the gateway reads when it starts
     ok(f"{n_skills} rurbot skills available to the agent")
 
     proc.phase("app")

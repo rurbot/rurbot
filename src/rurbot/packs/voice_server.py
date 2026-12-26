@@ -87,8 +87,7 @@ class Voice:
         self.tts = sherpa_onnx.OfflineTts(sherpa_onnx.OfflineTtsConfig(
             model=sherpa_onnx.OfflineTtsModelConfig(
                 kokoro=sherpa_onnx.OfflineTtsKokoroModelConfig(
-                    model=t["model"], voices=t["voices"], tokens=t["tokens"], lexicon=t.get("lexicon", ""),
-                    data_dir=t["data_dir"], dict_dir=t.get("dict_dir", ""), lang=t.get("lang", "en-us")),
+                    model=t["model"], voices=t["voices"], tokens=t["tokens"], lexicon=t["lexicon"]),
                 num_threads=threads),
             max_num_sentences=1))
         self.speakers: dict[str, int] = t.get("speakers", {})

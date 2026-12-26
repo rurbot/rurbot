@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import shutil
 import sys
 import tempfile
 import threading
@@ -44,6 +45,8 @@ class Session:
         self.last = time.monotonic()
         self.port = 0
         self.stop = threading.Event()
+        # read once: after an update the file belongs to the new version, this server still to the old one
+        self.html = bundle_mod.data_file("repair.html").read_text(encoding="utf-8")
 
 
 def services() -> list[dict[str, Any]]:
@@ -56,8 +59,7 @@ def services() -> list[dict[str, Any]]:
 
 
 def page(s: Session) -> bytes:
-    html = bundle_mod.data_file("repair.html").read_text(encoding="utf-8")
-    return html.replace("{{CSRF}}", s.csrf).encode()
+    return s.html.replace("{{CSRF}}", s.csrf).encode()
 
 
 def make_handler(s: Session):
@@ -117,6 +119,9 @@ def make_handler(s: Session):
                            "memory": (st.get("memory") or {}).get("llm_provider", ""),
                            "limit": (st.get("spending") or {}).get("monthly_limit") or ""}
                 o["app_open"] = desktop._running(s.paths)
+                # the installed version does the restart, and "go back" may have put an older one there
+                installed = Path(panel.__file__)
+                o["can_restart"] = installed.is_file() and "def restart(" in installed.read_text(encoding="utf-8")
                 return self._json(o)
             if path == "/api/job":
                 return self._json(panel.job(s.paths))
@@ -151,9 +156,6 @@ def make_handler(s: Session):
                     st = state_mod.load(s.paths.state_file)
                     if not (st.get("model") or {}).get("provider"):
                         return self._json({"error": "choose the AI service first (above)"}, 400)
-                    if body.get("restart") is True and not desktop.quit_app(s.paths):
-                        return self._json({"error": "The app is still open. If it asks whether to stop its work, answer "
-                                           "there, then try again."}, 400)
                     how = desktop.open_first_conversation(s.paths, st)  # starts the first conversation if due
                     return self._json({"opened": how in ("ready", "handed"), "how": how})
                 if path == "/api/close":
@@ -193,6 +195,17 @@ def _open_browser(url: str) -> None:
             os.dup2(old, fd)
             os.close(old)
         os.close(null)
+
+
+def leave_service(paths: Paths, cgroup: Path = Path("/proc/self/cgroup")) -> None:
+    """Opened from the app's page, Repair may start inside the always-on service, and systemd ends everything in a
+    service that restarts. So Repair starts again on its own."""
+    from .packs import always_on
+    from .service import ServiceManager
+    unit = ServiceManager(paths, "systemd").unit(always_on.SERVICE)
+    run = shutil.which("systemd-run")
+    if run and cgroup.is_file() and f"/{unit}.service" in cgroup.read_text():
+        os.execv(run, [run, "--user", "--scope", "--quiet", "--collect", sys.executable, "-m", "rurbot", *sys.argv[1:]])
 
 
 def serve(paths: Paths, open_browser: bool = True, section: str = "") -> int:

@@ -88,6 +88,7 @@ def test_guard_asks_blocks_and_allows(tmp_path, monkeypatch):
         assert plug.guard("terminal", {"command": cmd})["action"] == "block"
     assert plug.guard("terminal", {"command": "rurbot self skill accept weekly-report"})["action"] == "approve"
     assert plug.guard("terminal", {"command": "rurbot uninstall --delete-data"})["action"] == "block"
+    assert plug.guard("terminal", {"command": "rurbot panel _restart"})["action"] == "block"  # Repair's button
     assert plug.guard("terminal", {"command": "hermes --YOLO"})["action"] == "block"
     assert plug.guard("terminal", {"command": "rurbot self set user.name Alex"}) is None
     assert plug.guard("terminal", {"command": "rurbot self pack add voice --background"}) is None

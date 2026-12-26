@@ -177,20 +177,39 @@ def test_a_missing_browser_does_not_put_the_link_in_a_log(tmp_path):
     assert cp.stdout.split() == ["before", "after"] and "SECRET" not in cp.stdout + cp.stderr
 
 
-@pytest.mark.parametrize("quits", [True, False])
-def test_an_open_app_is_restarted_not_only_shown(srv, monkeypatch, quits):
-    """"Open the app" only brought the open one to the front, so after an update the old version went on running."""
-    from rurbot import desktop
-    head = {"Cookie": login(srv), "Origin": f"http://127.0.0.1:{srv.port}", "X-Rurbot-Token": srv.csrf}
-    st = state_mod.load(srv.paths.state_file)
-    st["model"]["provider"] = "opencode-go"
-    state_mod.save(srv.paths.state_file, st)
-    done = []
-    monkeypatch.setattr(desktop, "quit_app", lambda p: done.append("quit") or quits)
-    monkeypatch.setattr(desktop, "open_first_conversation", lambda p, st: done.append("open") or "ready")
-    code, _, body = req(srv, "POST", "/api/open-app", head, {"restart": True})
-    assert done == (["quit", "open"] if quits else ["quit"])
-    assert (b"still open" in body) is not quits and (code == 200) is quits
-    done.clear()
-    req(srv, "POST", "/api/open-app", head, {})
-    assert done == ["open"]
+def test_the_page_knows_whether_the_installed_rurbot_can_restart(srv, monkeypatch, tmp_path):
+    """Going back to a version without the restart, while this Repair is open, must not leave a dead button."""
+    cookie = {"Cookie": login(srv)}
+    assert json.loads(req(srv, "GET", "/api/overview", cookie)[2])["can_restart"] is True
+    older = tmp_path / "panel.py"
+    older.write_text("ACTIONS = {}\n")
+    monkeypatch.setattr(panel, "__file__", str(older))
+    assert json.loads(req(srv, "GET", "/api/overview", cookie)[2])["can_restart"] is False
+
+
+def test_reloading_after_an_update_keeps_the_page_this_repair_understands(srv, monkeypatch, tmp_path):
+    from rurbot import bundle
+    cookie = {"Cookie": login(srv)}
+    before = req(srv, "GET", "/", cookie)[2]
+    newer = tmp_path / "repair.html"
+    newer.write_text("a page for another version")
+    monkeypatch.setattr(bundle, "data_file", lambda name: newer)
+    assert req(srv, "GET", "/", cookie)[2] == before
+
+
+@pytest.mark.parametrize("where,moves", [("rurbot-gateway{}.service", True), ("app-firefox.scope", False)])
+def test_repair_leaves_the_service_it_may_have_to_restart(srv, monkeypatch, tmp_path, where, moves):
+    """Opened from the app's page, Repair starts inside the always-on service; restarting that would end Repair."""
+    from rurbot.service import instance_suffix
+    ran = []
+    monkeypatch.setattr(repair.shutil, "which", lambda n: f"/usr/bin/{n}")
+    monkeypatch.setattr(repair.os, "execv", lambda exe, argv: ran.append(argv))
+    cgroup = tmp_path / "cgroup"
+    cgroup.write_text("0::/user.slice/user-1000.slice/" + where.format(instance_suffix(srv.paths)) + "\n")
+    monkeypatch.setattr(repair.sys, "argv", ["rurbot", "repair", "--section", "ai"])
+    repair.leave_service(srv.paths, cgroup)
+    assert bool(ran) is moves
+    if moves:
+        assert ran[0][:3] == ["/usr/bin/systemd-run", "--user", "--scope"] and ran[0][-3:] == ["repair", "--section", "ai"]
+    repair.leave_service(srv.paths, tmp_path / "none")  # no such file outside Linux
+    assert len(ran) == moves

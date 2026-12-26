@@ -425,14 +425,15 @@ def test_the_browser_check_does_not_wait_for_the_chat_ai(home, monkeypatch):
         assert flag in ran[0].split("discover_plugins")[0]
 
 
-def test_voice_model_files_come_from_an_address_that_cannot_change(home, monkeypatch):
+@pytest.mark.parametrize("key", ["stt", "tts"])
+def test_voice_model_files_come_from_an_address_that_cannot_change(home, monkeypatch, key):
     import hashlib
     import re
     from rurbot.packs import voice
-    stt = voice.MODELS["stt"]
-    assert re.search(r"huggingface\.co/[^/]+/[^/]+/resolve/[0-9a-f]{40}$", stt["url"])
+    m = voice.MODELS[key]
+    assert re.search(r"huggingface\.co/[^/]+/[^/]+/resolve/[0-9a-f]{40}$", m["url"])
     body = b"model"
-    monkeypatch.setitem(voice.MODELS, "stt", {**stt, "files": dict.fromkeys(stt["files"], hashlib.sha256(body).hexdigest())})
+    monkeypatch.setitem(voice.MODELS, key, {**m, "files": dict.fromkeys(m["files"], hashlib.sha256(body).hexdigest())})
     got = []
 
     def fetch(url, dest, sha, timeout=0):
@@ -440,11 +441,11 @@ def test_voice_model_files_come_from_an_address_that_cannot_change(home, monkeyp
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(body)
     monkeypatch.setattr(voice, "fetch", fetch)
-    d = voice._model(home, "stt")
-    assert sorted(f.name for f in d.iterdir()) == sorted(stt["files"]) and all(u.startswith(stt["url"]) for u in got)
+    d = voice._model(home, key)
+    assert sorted(f.name for f in d.iterdir()) == sorted(m["files"]) and all(u.startswith(m["url"]) for u in got)
     (d / "tokens.txt").write_bytes(b"cut off")  # a damaged or older file is fetched again, a good one isn't
     got.clear()
-    voice._model(home, "stt")
+    voice._model(home, key)
     assert [u.rsplit("/", 1)[-1] for u in got] == ["tokens.txt"]
 
 

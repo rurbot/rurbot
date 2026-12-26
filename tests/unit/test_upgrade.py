@@ -85,6 +85,25 @@ def test_assistant_update_needs_a_checked_candidate(home, monkeypatch):
         sm.update(home, apply_it=True)
 
 
+@pytest.mark.parametrize("used_by", ["the app", "a chat", ""])
+def test_an_update_says_when_the_old_version_is_still_in_use(tmp_path, home, monkeypatch, capsys, used_by):
+    from rurbot import desktop, restore
+    src = _source(tmp_path)
+    st = state_mod.load(home.state_file)
+    upgrade.check(home, st, str(src))
+    point = home.rollback / "20261226T000000Z"
+    point.mkdir(parents=True)
+    (point / "point.json").write_text("{}")
+    monkeypatch.setattr(upgrade, "make_point", lambda *a: point)
+    monkeypatch.setattr(upgrade, "_uv", lambda: "true")
+    monkeypatch.setattr(upgrade, "_rurbot_cli", lambda *a, **k: 0)
+    monkeypatch.setattr(upgrade, "_verify_running", lambda *a, **k: [])
+    monkeypatch.setattr(desktop, "_running", lambda p: used_by == "the app")
+    monkeypatch.setattr(restore, "inside_background", lambda p: used_by == "a chat")
+    assert upgrade.apply(home, st, str(src), expect=st["upgrades"]["candidate"]) == 0
+    assert ('"Restart rurbot" in rurbot Repair' in capsys.readouterr().out) is bool(used_by)
+
+
 def test_apply_rejects_dirty_code_even_when_version_matches(tmp_path, home, monkeypatch):
     src = _source(tmp_path)
     st = state_mod.load(home.state_file)

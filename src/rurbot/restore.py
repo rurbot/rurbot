@@ -57,6 +57,18 @@ def _background(cmd: str) -> bool:
     return " gateway run" in cmd
 
 
+def inside_background(paths: Paths) -> bool:
+    """This program was started by the gateway: the assistant runs it, for a chat."""
+    gateways = {p for p, c in _hermes_processes(paths) if _background(c)}
+    pid = os.getpid()
+    while pid > 1 and pid not in gateways:
+        try:
+            pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1].split()[1])
+        except OSError:
+            return False
+    return pid in gateways
+
+
 def _hermes_running(paths: Paths) -> bool:
     """Something the person is using: the app's window, or a chat in a terminal."""
     from . import desktop

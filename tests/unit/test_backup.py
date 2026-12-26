@@ -531,6 +531,18 @@ def test_background_service_is_stopped_before_anything_moves(home, monkeypatch):
     assert calls == [("gateway", "stop")]
 
 
+def test_a_command_the_assistant_runs_knows_it_is_inside_the_gateway(home, monkeypatch):
+    import os
+    gateway = f"python3 -m hermes_cli.main gateway run {home.hermes_home}/"
+    monkeypatch.setattr(restore, "_hermes_processes", lambda p: [(os.getppid(), gateway)])
+    assert restore.inside_background(home) is True
+    other = subprocess.Popen(["sleep", "30"])
+    monkeypatch.setattr(restore, "_hermes_processes", lambda p: [(other.pid, gateway)])
+    assert restore.inside_background(home) is False
+    other.kill()
+    other.wait()
+
+
 # ------------------------------------------------------------------ restoring a partial backup
 PARTIAL = {"format": backup.FORMAT, "created": "2026-12-23T10:00",
            "problems": ["memory database not copied (down)", "chat database not copied (locked)"],

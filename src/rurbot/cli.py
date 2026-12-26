@@ -490,6 +490,7 @@ def cmd_sandbox(a) -> int:
 
 def cmd_repair(a) -> int:
     from . import repair
+    repair.leave_service(Paths.default())
     return repair.serve(Paths.default(), open_browser=not a.no_browser, section=a.section)
 
 
@@ -506,6 +507,8 @@ def cmd_panel(a) -> int:
         say(spending.check_memory(paths))
         return 0
     st = _st(paths)
+    if a.panel_cmd == "_restart":
+        return panel.restart(paths, st)
     if a.panel_cmd == "status":
         print(json.dumps(panel.overview(paths, st)) if a.json else panel.text(paths, st))
         return 0
@@ -753,7 +756,7 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--section", choices=("ai", "restore"), default="", help="open at this part of the page")
     rp.set_defaults(fn=cmd_repair)
     pn = sp.add_parser("panel", help="status and actions for the rurbot page, /rurbot and rurbot Repair")
-    pn.add_argument("panel_cmd", choices=("status", "start", "job", "chat", "_job"))
+    pn.add_argument("panel_cmd", choices=("status", "start", "job", "chat", "_job", "_restart"))
     pn.add_argument("action", nargs="?", default="")
     pn.add_argument("args", nargs="*")  # a job's command comes after `--`, so its own options stay its own
     pn.add_argument("--arg", default="")

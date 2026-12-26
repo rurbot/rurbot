@@ -59,7 +59,7 @@ BLOCK = [
     (r"\bhermes\s+plugins\s+(disable|remove|uninstall|update)\b", "rurbot's plugins can't be switched off by the assistant"),
     (r"\bhermes\s+plugins\s+install\b", "new code plugins need the user"),
     (r"\bhermes\s+update\b", "Hermes is updated together with rurbot (`rurbot self update`)"),
-    (r"\brurbot\s+panel\s+(start|_job)\b",
+    (r"\brurbot\s+panel\s+(start|_job|_restart)\b",
      "those buttons are the user's (the rurbot page and Repair); use the ordinary rurbot command instead"),
     (r"\brurbot\s+(self|memory)\s+forget\b",
      "forgetting is switched off in this version (it could delete the wrong things); offer to correct or replace "

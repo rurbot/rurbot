@@ -44,6 +44,8 @@
   pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 20rem; overflow: auto; font-size: .85rem;
         background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: .6rem; margin: .6rem 0 0; }
   .hint { color: var(--soft); font-size: .9rem; }
+  #busynote { position: sticky; top: 0; z-index: 1; box-shadow: 0 2px 8px rgba(0, 0, 0, .3); }
+  #restartnote { margin: .9rem 0 0; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -52,12 +54,21 @@
   <h1 id="title">rurbot Repair</h1>
   <p class="sub">Checks and fixes that work without the app and without the AI.</p>
   <div id="appnote" class="note" hidden>The app is open. Close it before restoring, installing an update or
-    changing the AI service: those replace parts it is using. If you already did, choose “Restart the app” below.</div>
+    changing the AI service: those replace parts it is using. If you already did, choose “Restart rurbot”.</div>
+  <div id="busynote" class="note" role="status" hidden></div>
   <div id="error" class="note" hidden></div>
 
   <section id="jobbox" hidden aria-live="polite">
     <h2 id="jobtitle"></h2>
     <pre id="joboutput"></pre>
+  </section>
+
+  <section>
+    <h2>Restart</h2>
+    <p class="hint">After an update, or when something is stuck. Closes the app if it is open, starts rurbot’s
+      background programs again and opens the app. Your memory, notes and chats are not touched.</p>
+    <div class="actions"><button id="restartbtn" data-run="restart">Restart rurbot</button></div>
+    <p id="restartnote" class="note" role="status" hidden></p>
   </section>
 
   <section>
@@ -148,7 +159,7 @@ const $ = id => document.getElementById(id);
 const MARK = { ok: "✓", warn: "!", fail: "✗" };
 const FIX = { "memory-start": "Start memory", backup: "Back up now", snapshot: "Save a snapshot",
               repair: "Repair", restore: "Bring back from a backup", setup: "Change the AI service" };
-let data = null, timer = null, opening = false;
+let data = null, timer = null;
 
 function el(tag, attrs, ...kids) {
   const e = document.createElement(tag);
@@ -165,22 +176,35 @@ function showError(text) { const n = $("error"); n.textContent = text || ""; n.h
 async function api(path, body) {
   const opt = body === undefined ? {} : { method: "POST", body: JSON.stringify(body),
     headers: { "Content-Type": "application/json", "X-Rurbot-Token": TOKEN } };
-  const r = await fetch(path, opt);
-  const j = await r.json().catch(() => ({ error: "rurbot Repair stopped. Open it again from the menu." }));
+  const stopped = { error: "rurbot Repair stopped. Open it again from the menu." };
+  const r = await fetch(path, opt).catch(() => { throw new Error(stopped.error); });
+  const j = await r.json().catch(() => stopped);
   if (!r.ok || j.error) throw new Error(j.error || r.statusText);
   return j;
 }
 
-function busy(on) { document.querySelectorAll("button").forEach(b => { if (b.id !== "close") b.disabled = on; }); }
+// A button that can't be used always says why: without a reason it looks broken.
+function busy(what, restarting) {
+  document.querySelectorAll("button").forEach(b => { if (b.id !== "close") b.disabled = !!what; });
+  $("busynote").textContent = what ? what + ". The buttons work again as soon as that has finished." : "";
+  $("busynote").hidden = !what;
+  const why = restarting ? "rurbot is restarting. This can take a few minutes."
+    : what ? "You can’t restart right now. " + what + "; this button works again as soon as that has finished."
+    : data && !data.can_restart ? "Another version of rurbot was installed. Close Repair and open it again from the menu to restart."
+    : "";
+  $("restartbtn").disabled = !!why;
+  $("restartnote").textContent = why; $("restartnote").hidden = !why;
+}
 
 function showJob(j) {
+  const running = !!j && j.state === "running";
+  busy(running ? "“" + j.label + "” is running" : "", running && j.action === "restart");
   if (!j || !j.action) { $("jobbox").hidden = true; return; }
   $("jobbox").hidden = false;
   $("jobtitle").textContent = j.state === "running" ? j.label + "…"
     : j.label + (j.state === "done" ? ": done" : ": didn’t work" + (j.message ? " (" + j.message + ")" : ""));
   $("joboutput").textContent = (j.output || "").trim().split("\n").slice(-40).join("\n");
-  busy(j.state === "running");
-  if (j.state === "running" && !timer) timer = setInterval(follow, 1500);
+  if (running && !timer) timer = setInterval(follow, 1500);
 }
 
 async function follow() {
@@ -202,7 +226,6 @@ function render() {
   document.title = data.name + " Repair";
   $("title").textContent = data.name + " Repair";
   $("appnote").hidden = !data.app_open;
-  if (!opening) $("openapp").textContent = data.app_open ? "Restart the app" : "Open the app";
   const box = $("checks"); box.replaceChildren();
   for (const c of data.checks) {
     const fix = c.fix && FIX[c.fix] ? el("button", { class: "quiet", onclick: () => {
@@ -288,18 +311,16 @@ $("restorebtn").addEventListener("click", () => {
   $("bkey").value = ""; $("sure").checked = false; $("partial").checked = false;
 });
 $("openapp").addEventListener("click", async () => {
-  const restart = data.app_open;
   let problem = "";
-  showError(""); $("openapp").disabled = opening = true;
-  $("openapp").textContent = restart ? "Restarting…"
-    : "Opening… (the first time, your assistant prepares its hello: up to a minute)";
-  try { const r = await api("/api/open-app", { restart });
+  showError(""); busy("The app is opening");
+  $("openapp").textContent = "Opening… (the first time, your assistant prepares its hello: up to a minute)";
+  try { const r = await api("/api/open-app", {});
         if (!r.opened) problem = r.how === "slow" ? "The app is taking long to start. It may still appear."
           : r.how === "sandbox" ? "The app needs your password once to turn on its security sandbox. Try again."
           : r.how === "terminal" ? "This computer has no app installed or no screen."
           : "The app didn’t start. Try “Repair the installation”, then open it again."; }
   catch (e) { problem = e.message; }
-  $("openapp").disabled = opening = false;
+  $("openapp").textContent = "Open the app"; busy("");
   await load();
   if (problem) showError(problem);  // load() clears the message box
 });
