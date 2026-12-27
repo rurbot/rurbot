@@ -15,7 +15,7 @@ rurbot is a thin layer over open-source parts:
 - [Hindsight](https://github.com/vectorize-io/hindsight): long-term memory.
 - A memory folder you own: plain text files with their history in git.
 
-> **Early test version (0.1.0a5), Linux only.** Try it with data you can afford to lose, and don't rely on it as
+> **Early test version (0.1.0a6), Linux only.** Try it with data you can afford to lose, and don't rely on it as
 > your only copy of anything. Reviews before this release found ways to lose data and incomplete recovery. The ones
 > we know of are fixed or the feature is switched off, but there may be more. This version was tested in fresh
 > containers; on a physical computer it has had one user so far (see [Known limits](#known-limits)).
@@ -290,8 +290,8 @@ virtual one, with the XFCE desktop), GNOME and Wayland, ChatGPT-plan sign-in, a 
   one key and runs under the folder lock, but it can use the internet.
 - The desktop app is Hermes' app with rurbot's name and look, for x86_64 only. Hermes' own cloud
   services inside it keep their own names and terms.
-- The voice pack speaks English (and Bulgarian with `lang-bg`). The English voice leaves out words it doesn't know, and
-  words next to a quotation mark, a bracket or a slash.
+- The voice pack speaks English (and Bulgarian with `lang-bg`). It may say unusual names
+  and words from other languages the English way, and leaves out other alphabets.
 
 ## Look
 

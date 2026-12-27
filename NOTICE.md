@@ -20,6 +20,9 @@ domain. Nothing was traced from it; see [SOURCES.md](src/rurbot/data/brand/SOURC
 `src/rurbot/desktop_brand.py` searches the Hermes Agent desktop source for a few one-line snippets and
 replaces them. Those snippets come from Hermes Agent: MIT, Copyright (c) 2025 Nous Research.
 
+The table in `src/rurbot/packs/voice_text.py` that turns eSpeak's sounds into the voice model's comes from
+[misaki](https://github.com/hexgrad/misaki) by hexgrad: [Apache-2.0](LICENSES/Apache-2.0.txt).
+
 ## What rurbot installs
 
 rurbot doesn't contain any of the software below. It downloads it from the official sources at install
@@ -38,6 +41,7 @@ time, at pinned versions, and runs each one as its own program under its own lic
 | [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), speech engine | 2.0.4 | Apache-2.0 | voice pack |
 | [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA, speech recognition (ONNX conversion by sherpa-onnx) | | CC BY 4.0 | voice pack |
 | [Kokoro 82M](https://huggingface.co/hexgrad/Kokoro-82M) v1.0 by hexgrad, English voice (packaged by sherpa-onnx) | | Apache-2.0 | voice pack |
+| [eSpeak NG](https://github.com/espeak-ng/espeak-ng) 1.52, pronunciation, packaged as [espeakng-loader](https://github.com/thewh1teagle/espeakng-loader) | 0.2.4 | GPL-3.0-or-later (packaging: MIT) | voice pack |
 | [Piper](https://github.com/OHF-Voice/piper1-gpl), voices for other languages | 1.9.2 | GPL-3.0-or-later | language packs |
 | [Piper voices](https://huggingface.co/rhasspy/piper-voices): bg_BG dimitar (trained on a CC0 dataset) | | MIT | Bulgarian pack |
 | [OpenCode](https://github.com/sst/opencode), coding worker | 1.19.6 | MIT | coding pack |

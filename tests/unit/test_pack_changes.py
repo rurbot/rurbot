@@ -8,6 +8,7 @@ import json
 import os
 import sys
 import types
+from pathlib import Path
 
 import pytest
 import yaml
@@ -519,6 +520,50 @@ def test_an_update_leaves_the_users_own_voice_choices(home):
     cfg = _cfg(home)
     assert runner.read_env_file(home.hermes_home / ".env")["VOICE_TOOLS_OPENAI_KEY"] == "the-users-own"
     assert "api_key" not in cfg["stt"]["openai"] and cfg["voice"]["voice_chat_mode"] == "gpt-live"
+
+
+def test_an_update_gives_an_installed_voice_pack_the_new_speech_server(home, monkeypatch):
+    from rurbot.packs import voice
+    st = _voice_as_in_a3(home)
+    (voice.root(home) / "server.py").write_text("the version before")
+    did = []
+    monkeypatch.setattr(voice, "pip_install", lambda p, py, *specs: did.append(specs))
+    monkeypatch.setattr(voice, "restart", lambda p: did.append("restart"))
+    monkeypatch.setattr(voice, "wait_health", lambda st: True)
+    packs.refresh_installed(home, st)
+    assert did == [(voice.ESPEAK,), "restart"]
+    for name, source in voice.SERVER_FILES.items():
+        assert (voice.root(home) / name).read_bytes() == Path(voice.__file__).with_name(source).read_bytes()
+    packs.refresh_installed(home, st)
+    assert len(did) == 2  # nothing new: speech isn't interrupted
+
+
+def test_a_speech_server_that_doesnt_start_after_an_update_is_put_back(home, monkeypatch, capsys):
+    from rurbot.packs import voice
+    st = _voice_as_in_a3(home)
+    (voice.root(home) / "server.py").write_text("the version before")
+    monkeypatch.setattr(voice, "pip_install", lambda p, py, *specs: None)
+    monkeypatch.setattr(voice, "restart", lambda p: None)
+    monkeypatch.setattr(voice, "wait_health", lambda st: False)
+    packs.refresh_installed(home, st)
+    assert (voice.root(home) / "server.py").read_text() == "the version before"
+    assert "the one from before is back" in capsys.readouterr().err
+
+
+def test_an_update_without_espeak_goes_on(home, monkeypatch, capsys):
+    """No connection to the package server: unknown words are spelled, and the update isn't undone for that."""
+    from rurbot.packs import voice
+    st = _voice_as_in_a3(home)
+    (voice.root(home) / "server.py").write_text("the version before")
+
+    def offline(*a):
+        raise RurbotError("no route to host")
+    monkeypatch.setattr(voice, "pip_install", offline)
+    monkeypatch.setattr(voice, "restart", lambda p: None)
+    monkeypatch.setattr(voice, "wait_health", lambda st: True)
+    packs.refresh_installed(home, st)
+    assert (voice.root(home) / "server.py").read_text() != "the version before"
+    assert "spelled" in capsys.readouterr().err
 
 
 def test_the_voice_check_listens_through_hermes(home, monkeypatch):

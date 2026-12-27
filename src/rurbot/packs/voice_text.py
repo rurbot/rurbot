@@ -1,13 +1,15 @@
 # SPDX-FileCopyrightText: 2026 rurbot contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Make English text speakable for a lexicon-based TTS (Kokoro skips anything not in its lexicon, e.g. digits).
+"""English text as the sounds the voice model (Kokoro) reads: numbers become words, words are looked up in its word
+list, and eSpeak NG says the ones that aren't there. The speech engine itself would leave those out.
 
 Pure standard library: copied next to the voice server and unit-tested on its own."""
 
 from __future__ import annotations
 
 import re
+import unicodedata
 
 _ONES = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
          "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"]
@@ -79,13 +81,64 @@ def _decimal(m: re.Match) -> str:
 def normalize_en(text: str) -> str:
     t = text
     t = re.sub(r"\b(\d{1,2}):(\d{2})\s*([AaPp]\.?[Mm]\b)?", _time, t)
-    t = re.sub(r"\b(\d{1,3}(?:,\d{3})+|\d+)\.(\d+)\b", _decimal, t)
-    t = re.sub(r"\$(\d{1,3}(?:,\d{3})+|\d+)\b", lambda m: f"{number(int(m.group(1).replace(',', '')))} dollars", t)
-    t = re.sub(r"\b(\d{1,3}(?:,\d{3})+|\d+)\s?%", lambda m: f"{number(int(m.group(1).replace(',', '')))} percent", t)
     t = re.sub(r"\b(\d+)(st|nd|rd|th)\b", lambda m: ordinal(int(m.group(1))), t)
+    t = re.sub(r"(?<=[^\W\d])(?=\d)|(?<=\d)(?=[^\W\d])", " ", t)  # x86, 16GB
+    t = re.sub(r"\$(\d+(?:,\d{3})*(?:\.\d+)?)", r"\1 dollars", t)
+    t = re.sub(r"(?<=\d)\s?%", " percent", t)
+    t = re.sub(r"\b(\d{1,3}(?:,\d{3})+|\d+)\.(\d+)\b", _decimal, t)
     t = re.sub(r"\b(1[1-9]\d\d|20\d\d)\b(?![,.]\d)", lambda m: year(int(m.group(1))), t)
     t = re.sub(r"\b\d{1,3}(?:,\d{3})+\b", lambda m: number(int(m.group(0).replace(",", ""))), t)
     t = re.sub(r"\b\d{1,12}\b", lambda m: number(int(m.group(0))) if len(m.group(0)) < 7 or m.group(0)[0] != "0"
                else " ".join(_ONES[int(d)] for d in m.group(0)), t)
     t = t.replace("&", " and ").replace("°C", " degrees Celsius").replace("°F", " degrees Fahrenheit")
     return re.sub(r"[ \t]{2,}", " ", t)
+
+
+WORD = re.compile(r"[^\W\d_]+(?:['’-][^\W\d_]+)*")
+MARKS = ' ;:,.!?—…"()“”'  # what the voice model reads as pauses and tone
+
+
+def sounds(text: str, words: dict[str, str], say=None) -> list[str]:
+    """The sounds of normalized text, one string per sentence. `say` pronounces a word that isn't in `words`;
+    without it the word is spelled."""
+    def word(w: str) -> str:
+        w = w.replace("’", "'")
+        plain = "".join(c for c in unicodedata.normalize("NFKD", w) if not unicodedata.combining(c))
+        for known in (w.lower(), plain.lower()):
+            if known in words:
+                return words[known]
+        if "-" in w:
+            return " ".join(word(part) for part in w.split("-"))
+        if not re.search("[A-Za-z]", plain):
+            return ""  # another alphabet
+        return say(w) if say else " ".join(words[c] for c in plain.lower() if c in words)
+
+    out = []
+    for sentence in re.split(r"(?<=[.!?…])\s+|\n+", unicodedata.normalize("NFC", text)):
+        read = "".join(word(part) if WORD.fullmatch(part) else "".join(c if c in MARKS else " " for c in part)
+                       for part in re.split(f"({WORD.pattern})", sentence))
+        if read.strip(MARKS):
+            out.append(" ".join(read.split()))
+    return out
+
+
+# SPDX-SnippetBegin
+# SPDX-SnippetCopyrightText: 2025 hexgrad (misaki, https://github.com/hexgrad/misaki); changed by rurbot contributors
+# SPDX-License-Identifier: Apache-2.0
+_ESPEAK = [("ʔˌn\u0329", "ʔn"), ("ʔn\u0329", "ʔn"), ("a^ɪ", "I"), ("a^ʊ", "W"), ("d^ʒ", "ʤ"), ("e^ɪ", "A"), ("t^ʃ", "ʧ"),
+           ("ɔ^ɪ", "Y"), ("ə^l", "ᵊl"), ("ʲo", "jo"), ("ʲə", "jə"), ("ʲ", ""), ("ɚ", "əɹ"), ("r", "ɹ"), ("x", "k"), ("ç", "k"),
+           ("ɐ", "ə"), ("ɬ", "l"), ("e", "A"), ("\u0303", ""), ("o^ʊ", "O"), ("ɜːɹ", "ɜɹ"), ("ɜː", "ɜɹ"), ("ɪə", "iə"),
+           ("ː", ""), ("o", "ɔ"), ("ɾ", "T"), ("ʔ", "t")]
+
+
+def from_espeak(ipa: str) -> str:
+    """eSpeak's American English (with ^ inside a double sound) in the alphabet Kokoro learned."""
+    ipa = re.sub("(\\S)\u0329", "ᵊ\\1", _replace(ipa, _ESPEAK[:2]))
+    return _replace(ipa, _ESPEAK[2:]).replace("^", "").strip()
+# SPDX-SnippetEnd
+
+
+def _replace(text: str, pairs: list[tuple[str, str]]) -> str:
+    for old, new in pairs:
+        text = text.replace(old, new)
+    return text

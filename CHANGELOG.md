@@ -4,6 +4,15 @@ SPDX-License-Identifier: GPL-3.0-or-later
 -->
 # Changelog
 
+## 0.1.0a6
+
+Released on 27 December 2026.
+
+- **The English voice no longer leaves out words.** It skipped words that aren't in its word list, such as "GitHub", "USB",
+  "GPU" or many names, and words next to a quotation mark, a bracket or a slash; sometimes a word beside them too. eSpeak
+  NG now tells it how to say them. Updating corrects a voice pack you already have.
+- The voice also reads amounts such as "$1,234.50" and "12.5%" in full, and names such as "x86" and "IPv4".
+
 ## 0.1.0a5
 
 Released on 27 December 2026.

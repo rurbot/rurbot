@@ -32,6 +32,8 @@ PLATFORMS = {"linux", "darwin", "windows"}
 REQUIRES: list[str] = []
 
 SHERPA_VERSION = "2.0.4"
+ESPEAK = "espeakng-loader==0.2.4"  # eSpeak NG 1.52, which pronounces the words Kokoro's word list doesn't have
+SERVER_FILES = {"server.py": "voice_server.py", "voice_text.py": "voice_text.py"}  # in the pack: here
 # Each is one fixed revision of sherpa-onnx's own Hugging Face page: the files of the same name among its GitHub
 # releases are replaced now and then, and then no longer match a checksum.
 MODELS = {
@@ -138,8 +140,33 @@ def _connect(paths, st) -> None:
             hermes.config_set(paths, name, value)
 
 
+def _server_files() -> dict[str, bytes]:
+    return {name: Path(__file__).with_name(source).read_bytes() for name, source in SERVER_FILES.items()}
+
+
+def _update_server(paths, st) -> None:
+    """The speech server of this version; the one that was running comes back if the new one doesn't start."""
+    before = {f: f.read_bytes() if f.exists() else b"" for f in (root(paths) / name for name in SERVER_FILES)}
+    new = dict(zip(before, _server_files().values()))
+    if before == new or not (root(paths) / "server.py").exists():
+        return
+    try:
+        pip_install(paths, venv(paths, NAME), ESPEAK)
+    except RurbotError as exc:
+        warn(f"voice: words that aren't in the English word list are spelled, because eSpeak NG couldn't be added ({exc})")
+    for files in (new, before):
+        for f, content in files.items():
+            f.write_bytes(content)
+        restart(paths)
+        if wait_health(st):
+            break
+    if files is before:
+        warn("voice: the new speech server didn't start, so the one from before is back")
+
+
 def after_update(paths, st) -> None:
     if config_file(paths).exists():
+        _update_server(paths, st)
         _connect(paths, st)
 
 
@@ -162,11 +189,11 @@ def wait_health(st, timeout: float = 180) -> bool:
 def install(paths, st) -> None:
     py = venv(paths, NAME)
     step(f"installing sherpa-onnx {SHERPA_VERSION}")
-    pip_install(paths, py, f"sherpa-onnx=={SHERPA_VERSION}", "numpy")
+    pip_install(paths, py, f"sherpa-onnx=={SHERPA_VERSION}", "numpy", ESPEAK)
     stt, tts = _model(paths, "stt"), _model(paths, "tts")
     server = root(paths) / "server.py"
-    shutil.copy2(Path(__file__).with_name("voice_server.py"), server)
-    shutil.copy2(Path(__file__).with_name("voice_text.py"), root(paths) / "voice_text.py")
+    for name, content in _server_files().items():
+        (root(paths) / name).write_bytes(content)
     cfg = load_config(paths)
     cfg.update({
         "threads": max(2, min(6, (os.cpu_count() or 4) // 2)),
