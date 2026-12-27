@@ -51,7 +51,8 @@ bash -n install/install.sh                   # installer syntax
 Open pull requests against `main`. The `stable` branch, which people install from, moves only at a release.
 
 To try a change for real, install your copy in a throwaway Ubuntu 24.04 container or virtual machine with
-`bash install/install.sh --source "$PWD"`.
+`bash install/install.sh --source "$PWD"`. For Windows, use a Windows 11 virtual machine and run
+`powershell -ExecutionPolicy Bypass -File install\install.ps1 -Source "$PWD"` in PowerShell, not as administrator.
 
 **Never test against your own data.** Use a temporary `HOME` and `RURBOT_HOME`, or a throwaway container. Do not
 run `rurbot install`, `conformance` or `memory rebuild` against an install you care about.

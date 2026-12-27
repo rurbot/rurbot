@@ -83,9 +83,10 @@ unknown publisher when it first opens.
 - 8 GB of free disk space (about 6 GB if you leave out the voice pack). A repair of an existing install needs 2 GB.
 - An internet connection, and an AI service: a subscription, a paid or free API key, or a local model.
 
-**The desktop app** is installed too (about 150 MB). The first time it opens on Linux, your system may ask for your
-password once, so that the app can run with its protection switched on. Without a screen, or if you say no, you chat with
-`rurbot` in a terminal. **rurbot Repair** (a page in your web browser) is for setup and fixes.
+**The desktop app** is installed too (a download of about 150 MB on Linux and 180 MB on Windows). The first time it
+opens on Linux, your system may ask for your password once, so that the app can run with its protection switched on.
+Without a screen, or if you say no, you chat with `rurbot` in a terminal. **rurbot Repair** (a page in your web browser)
+is for setup and fixes.
 
 rurbot keeps its files in `~/.rurbot`. It also puts the `rurbot` command in `~/.local/bin`, keeps its database
 program in `~/.pg0`, and adds a nightly job and menu entries. The assistant's own working folder is
@@ -305,7 +306,7 @@ is lost with the computer.
 
 ## Known limits
 
-**Tested so far** on Linux only with Ubuntu 24.04 in throwaway containers, the app on a virtual screen. Live AI tests used
+**On Linux** rurbot was tested with Ubuntu 24.04 in throwaway containers, the app on a virtual screen. Live AI tests used
 OpenCode Go (DeepSeek) for chat and a small Ollama model; the other services in the list were not tried with real
 accounts.
 
