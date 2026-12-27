@@ -25,10 +25,14 @@ def _home() -> Path:
         return Path.home() / ".rurbot"
 
 
+HIDDEN = {"creationflags": 0x08000000} if os.name == "nt" else {}  # no black window on Windows
+
+
 def _panel(*args: str, timeout: float = 120) -> dict:
     exe = _home() / "bin" / "rurbot"
     try:
-        cp = subprocess.run([str(exe), "panel", *args], capture_output=True, text=True, timeout=timeout,
+        cp = subprocess.run([str(exe), "panel", *args], capture_output=True, text=True, encoding="utf-8",
+                            errors="replace", timeout=timeout, **HIDDEN,
                             env={**os.environ, "RURBOT_HOME": str(_home()), "NO_COLOR": "1"})
     except (OSError, subprocess.SubprocessError) as exc:
         raise HTTPException(503, f"rurbot couldn't run ({exc}); open rurbot Repair from the menu") from exc
@@ -76,7 +80,7 @@ def open_repair(body: Open) -> dict:
     try:
         with log.open("ab") as out:
             subprocess.Popen([str(exe), "repair", *(["--section", section] if section else [])], stdout=out,
-                             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True,
+                             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, **HIDDEN,
                              env={**os.environ, "RURBOT_HOME": str(_home())})
     except OSError as exc:
         raise HTTPException(503, f"rurbot Repair couldn't start ({exc})") from exc

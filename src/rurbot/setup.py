@@ -197,7 +197,7 @@ def memory_chatgpt_signin(paths: Paths, timeout: float = 900) -> None:
     log("$ " + " ".join(args))
     step("one more ChatGPT approval, this time for rurbot's memory")
     p = subprocess.Popen(args, env=full, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                         stderr=subprocess.STDOUT, text=True)
+                         stderr=subprocess.STDOUT, text=True, errors="replace")
     import threading
     timer = threading.Timer(timeout, p.kill)  # one overall deadline, even if the sign-in hangs silently
     timer.daemon = True

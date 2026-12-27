@@ -29,6 +29,7 @@ from typing import Any
 
 from . import bundle as bundle_mod
 from . import panel, providers, state as state_mod
+from .files import replace_file
 from .paths import Paths
 from .proc import RurbotError, say
 
@@ -58,8 +59,12 @@ def services() -> list[dict[str, Any]]:
             for p in providers.beginner_list() if p.group != "advanced"]
 
 
+WINDOWS = os.name == "nt"
+
+
 def page(s: Session) -> bytes:
-    return s.html.replace("{{CSRF}}", s.csrf).encode()
+    place = "E:\\rurbot-backup" if WINDOWS else "/media/you/USB/rurbot-backup"
+    return s.html.replace("{{CSRF}}", s.csrf).replace("{{PLACE}}", place).encode()
 
 
 def make_handler(s: Session):
@@ -178,7 +183,7 @@ def _write_link(paths: Paths, url: str) -> None:
     fd, tmp = tempfile.mkstemp(dir=f.parent)  # created readable by the user only
     with os.fdopen(fd, "w") as fh:
         fh.write(url + "\n")
-    os.replace(tmp, f)
+    replace_file(tmp, f)
 
 
 def _open_browser(url: str) -> None:

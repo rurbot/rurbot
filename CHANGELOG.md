@@ -4,6 +4,21 @@ SPDX-License-Identifier: GPL-3.0-or-later
 -->
 # Changelog
 
+## 0.1.0a7
+
+Released on 27 December 2026.
+
+- **Windows 11.** rurbot installs with one line in PowerShell, without administrator rights, and has the same app, memory,
+  backups, updates, packs and Repair page as on Linux. Windows has no lock like the one on Linux: the assistant can reach
+  every file your account can. So far it was tested on one virtual computer; see "Known limits" in the README.
+- Backups are much smaller: they leave out the app, voice models and other programs that can be downloaded again.
+- A file that can't be read no longer makes a whole backup fail. The rest is backed up, the backup is marked incomplete,
+  and rurbot names the file.
+- The always-on pack also installs while the app is open, and says when it takes over.
+- rurbot Repair says where the app is when it opens behind the browser.
+- Bringing back a backup no longer asks you to close the app when it is closed already. After the assistant had used its
+  browser, one of its helper programs was taken for an open chat.
+
 ## 0.1.0a6
 
 Released on 27 December 2026.

@@ -21,6 +21,7 @@ def test_user_choice_wins(monkeypatch, choice):
     assert server.reranker({"memory": {"reranker": choice}}) == choice
 
 
+@pytest.mark.linux
 def test_cpu_quota_counts(monkeypatch, tmp_path):
     real = server.Path
 

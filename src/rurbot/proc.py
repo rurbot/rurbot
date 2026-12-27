@@ -132,7 +132,7 @@ def run(cmd: Sequence[str | os.PathLike], *, env: Mapping[str, str] | None = Non
     stdout = subprocess.PIPE if (capture or quiet) else None
     stderr = subprocess.PIPE if (capture or quiet) else None
     try:
-        cp = subprocess.run(args, env=full_env, cwd=cwd, stdout=stdout, stderr=stderr, text=True,
+        cp = subprocess.run(args, env=full_env, cwd=cwd, stdout=stdout, stderr=stderr, text=True, errors="replace",
                             timeout=timeout, input=input_text)
     except FileNotFoundError as exc:
         raise RurbotError(f"command not found: {args[0]}") from exc

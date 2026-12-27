@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 rurbot contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The app launcher works for any name and folder, and rurbot says the app opened only when it did."""
+import json
 import subprocess
 import sys
 
@@ -21,6 +22,7 @@ def paths(tmp_path, monkeypatch):
     return p
 
 
+@pytest.mark.linux
 def test_launcher_runs_with_a_hard_name_and_path(paths, tmp_path):
     d = tmp_path / "app dir"
     d.mkdir()
@@ -34,6 +36,7 @@ def test_launcher_runs_with_a_hard_name_and_path(paths, tmp_path):
     assert out == f"O'Brien \"Bob\" $HOME `x`|{paths.hermes_home}|--x hermes://open/abc"
 
 
+@pytest.mark.linux
 def test_a_cancelled_password_prompt_opens_repair_from_the_menu(paths, tmp_path):
     """Started from the menu nobody sees an exit code: the app must not just not appear."""
     d = tmp_path / "app"
@@ -58,6 +61,7 @@ def test_a_cancelled_password_prompt_opens_repair_from_the_menu(paths, tmp_path)
     assert out.returncode == 1 and calls.read_text() == "app fix-sandbox\n"  # `rurbot app` says it itself
 
 
+@pytest.mark.linux
 def test_menu_entry_stays_one_valid_entry(paths, tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
     monkeypatch.setattr(desktop, "_icon", lambda d: "rurbot")
@@ -139,6 +143,7 @@ def _fake_app(paths, tmp_path, code):
     desktop._write_launcher(paths, d)
 
 
+@pytest.mark.linux
 def test_a_menu_launch_that_fails_opens_repair_and_is_remembered(paths, tmp_path):
     _fake_app(paths, tmp_path, 127)
     cp = subprocess.run([str(desktop.launcher(paths))], env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)})
@@ -150,6 +155,7 @@ def test_a_menu_launch_that_fails_opens_repair_and_is_remembered(paths, tmp_path
     assert cp.returncode == 0  # Repair took over
 
 
+@pytest.mark.linux
 def test_a_terminal_launch_that_fails_reports_itself_without_repair(paths, tmp_path):
     _fake_app(paths, tmp_path, 1)
     cp = subprocess.run([str(desktop.launcher(paths))], env={"PATH": "/usr/bin:/bin", "RURBOT_LAUNCH_QUIET": "1"})
@@ -157,6 +163,7 @@ def test_a_terminal_launch_that_fails_reports_itself_without_repair(paths, tmp_p
     assert desktop.failed_start(paths)["code"] == 1
 
 
+@pytest.mark.linux
 def test_repair_entry_keeps_the_name_messages_use(paths, tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
     st = state_mod.load(paths.state_file)
@@ -179,6 +186,7 @@ def test_a_missing_app_is_a_failure_on_a_desktop_where_one_exists(paths, monkeyp
     assert app.status == "warn"
 
 
+@pytest.mark.linux
 @pytest.mark.parametrize("listens", [True, False])
 def test_the_app_is_asked_to_quit_never_forced(paths, monkeypatch, listens):
     """It may be asking the user whether to stop an answer it is still writing."""
@@ -193,3 +201,32 @@ def test_the_app_is_asked_to_quit_never_forced(paths, monkeypatch, listens):
     finally:
         p.kill()
         p.wait()
+
+
+def test_the_first_conversation_starts_in_the_assistants_own_folder(tmp_path, monkeypatch):
+    """Hermes works where it was started, which here is wherever the installer was: a download folder, for example."""
+    from rurbot import state
+    paths = Paths(tmp_path / "rb")
+    paths.ensure()
+    st = state.load(paths.state_file)
+    st["access"]["workspace"] = str(tmp_path / "rurbot-files")
+    seen = []
+
+    def run(args, cwd=None, **kw):
+        seen.append((args[1], cwd))
+        return subprocess.CompletedProcess(args, 0, json.dumps({"type": "result", "session_id": "s1"}), "")
+    monkeypatch.setattr(desktop.hermes, "run", run)
+    assert desktop.kickoff_session(paths, st) == "s1"
+    assert seen[0] == ("chat", tmp_path / "rurbot-files") and seen[0][1].is_dir()
+
+
+def test_opening_the_app_on_windows_brings_the_assistants_folder_back(paths, tmp_path, monkeypatch):
+    """Someone may delete it while it is empty; new chats would then work in Hermes' program folder."""
+    st = state_mod.load(paths.state_file)
+    st["access"]["workspace"] = str(tmp_path / "rurbot-files")
+    state_mod.save(paths.state_file, st)
+    monkeypatch.setattr(desktop.platform_info, "system", lambda: "windows")
+    monkeypatch.setattr(desktop, "current", lambda p, s: tmp_path)
+    monkeypatch.setattr(desktop.subprocess, "Popen", lambda *a, **k: None)
+    desktop.launch(paths)
+    assert (tmp_path / "rurbot-files").is_dir()

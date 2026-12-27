@@ -59,18 +59,38 @@ def metered(provider: str, base_url: str) -> bool:
 
 
 # ------------------------------------------------------------------------------ the running total
+def _wait_for(lock) -> None:
+    """Closing the file lets go of it."""
+    try:
+        import fcntl
+    except ImportError:  # Windows
+        import msvcrt
+        while True:
+            try:
+                return msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            except OSError:  # it gives up after ten seconds
+                pass
+    fcntl.flock(lock, fcntl.LOCK_EX)
+
+
 @contextlib.contextmanager
 def _ledger(home: Path):
-    import fcntl
     f = home / "state" / "spending.json"
     f.parent.mkdir(parents=True, exist_ok=True)
     with (f.with_suffix(".lock")).open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        _wait_for(lock)
         d = read(home)
         yield d
         tmp = f.with_suffix(".tmp")
         tmp.write_text(json.dumps(d))
-        os.replace(tmp, f)
+        for left in range(100, -1, -1):
+            try:
+                os.replace(tmp, f)
+                break
+            except PermissionError:  # Windows, while another program is reading the file
+                if not left:
+                    raise
+                time.sleep(0.05)
 
 
 def read(home: Path) -> dict:
@@ -181,7 +201,8 @@ def _memory_check(home: Path, cfg: dict) -> None:
         try:
             if count_memory(home, cfg) or paused:  # rurbot switches extraction off until next month; nothing is lost
                 subprocess.run([str(home / "bin" / "rurbot"), "panel", "_memory-limit"], capture_output=True,
-                               timeout=600, env={**os.environ, "RURBOT_HOME": str(home)})
+                               timeout=600, env={**os.environ, "RURBOT_HOME": str(home)},
+                               creationflags=0x08000000 if os.name == "nt" else 0)  # no black window on Windows
         except (OSError, ValueError, subprocess.SubprocessError):
             pass  # memory isn't running, so it isn't spending either
     threading.Thread(target=look, daemon=True).start()

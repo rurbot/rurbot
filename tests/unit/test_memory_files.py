@@ -118,6 +118,7 @@ def test_datarepo_init_commit_and_scrub_history(tmp_path):
     datarepo.init(p, name="Alex", aliases=["AJ"])
     assert (p.wiki / "me" / "identity.md").read_text().count("AJ") == 1
     assert (p.data / "README.md").exists() and (p.data / ".git" / "hooks" / "pre-commit").exists()
+    assert "autocrlf = false" in (p.data / ".git" / "config").read_text()  # Git for Windows would change line ends
     assert datarepo.is_clean(p)
     note = p.wiki / "concepts" / "note.md"
     note.write_text("the vault code is Zebra-42\n")

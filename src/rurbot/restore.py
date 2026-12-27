@@ -25,14 +25,17 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from . import backup
+from . import backup, processes, windows
 from . import state as state_mod
+from .files import delete_folder
 from .paths import Paths
 from .proc import RurbotError, ok, step, warn
+from .service import ServiceManager
 
 OLD_FORMAT = ("this backup was made by an earlier rurbot (before December 2026), whose backup format this version no "
               "longer reads. If the old computer still works, make a new backup there with `rurbot backup now`.")
@@ -40,16 +43,9 @@ OLD_FORMAT = ("this backup was made by an earlier rurbot (before December 2026),
 
 def _hermes_processes(paths: Paths) -> list[tuple[int, str]]:
     """(pid, command line) of this install's Hermes processes (not the app's window helpers, not this one)."""
-    out = []
-    home = str(paths.hermes_home) + "/"
-    for d in Path("/proc").glob("[0-9]*"):
-        try:
-            cmd = (d / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace").strip()
-        except OSError:
-            continue
-        if int(d.name) != os.getpid() and home in cmd and "hermes" in cmd and "--type=" not in cmd:
-            out.append((int(d.name), cmd))
-    return out
+    home = str(paths.hermes_home) + os.sep
+    return [(p.pid, p.command) for p in processes.running()
+            if p.pid != os.getpid() and home in p.command and "hermes" in p.command and "--type=" not in p.command]
 
 
 def _background(cmd: str) -> bool:
@@ -61,18 +57,32 @@ def inside_background(paths: Paths) -> bool:
     """This program was started by the gateway: the assistant runs it, for a chat."""
     gateways = {p for p, c in _hermes_processes(paths) if _background(c)}
     pid = os.getpid()
-    while pid > 1 and pid not in gateways:
-        try:
-            pid = int(Path(f"/proc/{pid}/stat").read_text().rsplit(") ", 1)[1].split()[1])
-        except OSError:
-            return False
+    for _ in range(64):  # Windows gives process ids out again, so a chain of parents could go round in circles
+        if pid <= 1 or pid in gateways:
+            break
+        pid = processes.parent(pid)
     return pid in gateways
 
 
 def _hermes_running(paths: Paths) -> bool:
-    """Something the person is using: the app's window, or a chat in a terminal."""
+    """Something the person is using: the app's window, or a chat in a terminal. A chat is Hermes' own Python; its
+    browser and other helpers can stay after it, and what the background service started is no chat either."""
     from . import desktop
-    return desktop._running(paths) or any(not _background(c) for _p, c in _hermes_processes(paths))
+    if desktop._running(paths):
+        return True
+    programs = {p.pid: p for p in processes.running()}
+    found = dict(_hermes_processes(paths))
+    gateways = {pid for pid, cmd in found.items() if _background(cmd)}
+    for pid in found.keys() & programs.keys():
+        p, seen = programs[pid], set()
+        if not Path(p.argv[0]).name.lower().startswith("python") or "browser_harness.daemon" in p.argv:
+            continue
+        while p and p.pid not in gateways | seen:
+            seen.add(p.pid)
+            p = programs.get(p.parent)
+        if not p or p.pid not in gateways:
+            return True
+    return False
 
 
 def _stop_background(paths: Paths) -> None:
@@ -89,12 +99,17 @@ def _stop_background(paths: Paths) -> None:
         time.sleep(1)
     for pid, cmd in _hermes_processes(paths):
         if _background(cmd):
-            os.kill(pid, signal.SIGTERM)
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:  # it ended by itself; what still runs is checked below
+                pass
     time.sleep(2)
     if any(_background(c) for _p, c in _hermes_processes(paths)):
         raise RurbotError("Hermes' background service didn't stop; restart the computer and try again")
 
 
+# Hermes' notes about what was running at the time of the backup. Brought back, they can keep its service from starting.
+RUNNING_THEN = ("gateway.pid", "gateway_state.json", "processes.json")
 PARTS = {"memory database": "the memory database (what rurbot remembers)", "chat database": "the chat history"}
 
 
@@ -133,7 +148,7 @@ def _check(staged: Path, partial: bool = False) -> tuple[Path, Path, dict[str, A
         raise RurbotError("this backup has no settings or no memory folder; it can't be restored")
     missing = _missing(about)
     if "memory database" not in missing and subprocess.run(
-            [backup.pg_bin("pg_restore"), "--list", str(now_dir / backup.DUMP)], capture_output=True).returncode:
+            [backup.pg_bin("pg_restore"), "--list", str(windows.plain(now_dir / backup.DUMP))], capture_output=True).returncode:
         raise RurbotError("the memory copy in this backup is damaged")
     if "chat database" not in missing and (now_dir / backup.CHATS).exists():
         con = sqlite3.connect(f"file:{now_dir / backup.CHATS}?mode=ro", uri=True)
@@ -166,7 +181,7 @@ def _restore(paths: Paths, location: str, key: str, snapshot: str, partial: bool
         backup.extract(paths, st, staged, snapshot, location=location, key=key)
         old, now_dir, about = _check(staged, partial)
     except Exception:
-        shutil.rmtree(staged.parent, ignore_errors=True)
+        delete_folder(staged.parent)
         raise
     # nothing in this install was changed up to here
     if about["problems"]:
@@ -176,7 +191,7 @@ def _restore(paths: Paths, location: str, key: str, snapshot: str, partial: bool
         if "memory database" not in _missing(about):
             _load_memory(paths, now_dir / backup.DUMP)
     except Exception:
-        shutil.rmtree(staged.parent, ignore_errors=True)
+        delete_folder(staged.parent)
         raise
     aside = paths.home / f"before-restore-{stamp}"
     aside.mkdir(mode=0o700)
@@ -190,7 +205,7 @@ def _restore(paths: Paths, location: str, key: str, snapshot: str, partial: bool
                                             f"files are in {aside}")
         state_mod.save(paths.state_file, cur)
         raise
-    shutil.rmtree(staged.parent, ignore_errors=True)
+    delete_folder(staged.parent)
     return result
 
 
@@ -225,6 +240,23 @@ def _local_policy(paths: Paths, old: Path, local: dict[str, Any]) -> None:
     state_mod.save(old / "rurbot.toml", st)
 
 
+@contextmanager
+def _packs_stopped(paths: Paths):
+    """The packs' own programs don't run while their files are replaced; Windows wouldn't let those files be moved."""
+    mgr = ServiceManager(paths)
+    names = [n for n in ("voice", "model-gateway") if mgr.is_running(n)]
+    for name in names:
+        mgr.stop(name)
+    try:
+        yield
+    finally:
+        for name in names:
+            try:
+                mgr.start(name)
+            except RurbotError as exc:
+                warn(f"{name} didn't start again: {exc}")
+
+
 def _put_in_place(paths: Paths, old: Path, now_dir: Path, about: dict[str, Any], aside: Path, location: str,
                   key: str) -> dict[str, Any]:
     from .memory import server
@@ -232,16 +264,20 @@ def _put_in_place(paths: Paths, old: Path, now_dir: Path, about: dict[str, Any],
     missing = _missing(about)
     local = state_mod.load(paths.state_file)
     _local_policy(paths, old, local)
-    for item in sorted(old.iterdir()):
-        if item.name == "state":
-            continue
-        dest = paths.home / item.name
-        if dest.exists() and item.is_dir() and item.name in ("hermes", "hindsight", "packs"):
-            _merge(item, dest, aside / item.name)  # program folders stay, the data inside is replaced
-            continue
-        if dest.exists():
-            shutil.move(str(dest), str(aside / item.name))
-        shutil.move(str(item), str(dest))
+    for folder in (old / "hermes", *(old / "hermes" / "profiles").glob("*")):
+        for name in RUNNING_THEN:
+            (folder / name).unlink(missing_ok=True)
+    with _packs_stopped(paths):
+        for item in sorted(old.iterdir()):
+            if item.name == "state":
+                continue
+            dest = paths.home / item.name
+            if dest.exists() and item.is_dir() and item.name in ("hermes", "hindsight", "packs"):
+                _merge(item, dest, aside / item.name)  # program folders stay, the data inside is replaced
+                continue
+            if dest.exists():
+                shutil.move(str(dest), str(aside / item.name))
+            shutil.move(str(item), str(dest))
     if (old / "state" / "changes").is_dir():  # the change history (undo stays possible where files are unchanged)
         dest = paths.home / "state" / "changes"
         if dest.exists():
@@ -315,8 +351,8 @@ def _load_memory(paths: Paths, dump: Path) -> None:
         _psql(paths, url, "drop database if exists hindsight_loading")
         _psql(paths, url, "create database hindsight_loading")
         cp = subprocess.run([backup.pg_bin("pg_restore"), "--exit-on-error", "--no-owner", "--no-acl", "-d",
-                             url.rsplit("/", 1)[0] + "/hindsight_loading", str(dump)], env=backup.pg_env(paths),
-                            capture_output=True, text=True)
+                             url.rsplit("/", 1)[0] + "/hindsight_loading", str(windows.plain(dump))], env=backup.pg_env(paths),
+                            capture_output=True, text=True, errors="replace")
         if cp.returncode != 0:
             raise RurbotError("loading the memory copy failed. Nothing was changed. " + cp.stderr[-400:])
     finally:
@@ -349,7 +385,7 @@ def _psql(paths: Paths, url: str, *statements: str) -> None:
     args += ["--single-transaction"] if len(statements) > 1 else []
     for sql in statements:
         args += ["-c", sql]
-    cp = subprocess.run(args, env=backup.pg_env(paths), capture_output=True, text=True)
+    cp = subprocess.run(args, env=backup.pg_env(paths), capture_output=True, text=True, errors="replace")
     if cp.returncode != 0:
         raise RurbotError("the memory database refused a change: " + cp.stderr[-300:])
 
@@ -358,10 +394,10 @@ def _pg_start_alone(paths: Paths) -> str:
     """Start only the memory database (no memory server) so the copy can be loaded into it."""
     from .memory import server
     code = (f"import os, pg0; i = pg0.Pg0(name={server.pg0_instance(paths)!r}, username='hindsight', "
-            f"password=os.environ['PGPASSWORD'], database='hindsight', data_dir={paths.hs_pgdata.as_posix()!r}).start(); "
+            f"password=os.environ['PGPASSWORD'], database='hindsight', data_dir={windows.plain(paths.hs_pgdata).as_posix()!r}).start(); "
             "print(i.port)")
     cp = subprocess.run([str(server.venv_python(paths)), "-c", code], env=backup.pg_env(paths),
-                        capture_output=True, text=True)
+                        capture_output=True, text=True, errors="replace")
     if cp.returncode != 0:
         raise RurbotError("could not start the memory database: " + cp.stderr[-300:])
     return f"postgresql://hindsight@127.0.0.1:{cp.stdout.strip().splitlines()[-1]}/hindsight"

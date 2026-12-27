@@ -8,12 +8,12 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-import shutil
 import subprocess
 import sys
 from importlib import resources
 from pathlib import Path
 
+from .files import delete_folder, replace_file
 from .paths import Paths
 from .proc import RurbotError, run
 
@@ -102,7 +102,7 @@ def _walk(root, prefix: str = ""):
 def install_hook(paths: Paths) -> None:
     hook = paths.data / ".git" / "hooks" / "pre-commit"
     hook.parent.mkdir(parents=True, exist_ok=True)
-    hook.write_text(PRE_COMMIT.format(gitleaks=paths.tool("gitleaks").as_posix()))
+    hook.write_text(PRE_COMMIT.format(gitleaks=paths.tool("gitleaks").as_posix()), newline="\n")
     hook.chmod(0o755)
 
 
@@ -114,6 +114,7 @@ def init(paths: Paths, name: str = "", aliases: list[str] | None = None) -> None
     _git(paths, "config", "user.name", "rurbot")
     _git(paths, "config", "user.email", "rurbot@localhost")
     _git(paths, "config", "commit.gpgsign", "false")
+    _git(paths, "config", "core.autocrlf", "false")
     keep_preimages(paths)
     for d in SKELETON_DIRS:
         (paths.data / d).mkdir(parents=True, exist_ok=True)
@@ -274,7 +275,7 @@ def put_file(paths: Paths, rel: str, blob: str | None) -> None:
     f.parent.mkdir(parents=True, exist_ok=True)
     tmp = f.with_name(f".{f.name}.rurbot-tmp")
     tmp.write_bytes(data)
-    os.replace(tmp, f)
+    replace_file(tmp, f)
 
 
 def is_clean(paths: Paths) -> bool:
@@ -342,7 +343,7 @@ def scrub_history(paths: Paths, terms: list[str], replacement: str = "[FORGOTTEN
 
 def remove(paths: Paths) -> None:
     if paths.data.exists():
-        shutil.rmtree(paths.data)
+        delete_folder(paths.data)
 
 
 def ignored_files(paths: Paths, folder: str) -> list[str]:

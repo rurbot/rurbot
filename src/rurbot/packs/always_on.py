@@ -18,6 +18,7 @@ SIZE = "0"
 PLATFORMS = {"linux", "darwin", "windows"}
 REQUIRES: list[str] = []
 SERVICE = "gateway"
+WAIT = 8
 
 
 def _write_env(paths) -> Path:
@@ -29,6 +30,9 @@ def _write_env(paths) -> Path:
 
 
 def install(paths, st) -> None:
+    from .. import desktop, restore
+    if not (desktop._running(paths) or restore.inside_background(paths)):
+        restore._stop_background(paths)  # Hermes runs one per computer: ours would end at once beside the app's
     env_file = _write_env(paths)
     spec = ServiceSpec(name=SERVICE, command=[str(paths.hermes_bin), "gateway", "run"], env_file=env_file,
                        log_file=paths.logs / "gateway.log", workdir=paths.home, description="Hermes gateway")
@@ -67,8 +71,12 @@ def _enable_linger() -> bool:
 
 def verify(paths, st):
     import time
-    time.sleep(8)
+    from .. import restore
+    time.sleep(WAIT)
     running = ServiceManager(paths).is_running(SERVICE)
+    if not running and any(restore._background(c) for _pid, c in restore._hermes_processes(paths)):
+        return True, ('ready; for now the background service the app started goes on. "Restart rurbot" in rurbot '
+                      "Repair, or the next time you sign in, puts this one in its place")
     cp = hermes.hermes(paths, "gateway", "status", check=False)
     text = ((cp.stdout or "") + (cp.stderr or "")).strip().splitlines()
     return running, f"service {'running' if running else 'NOT running'}; {text[0][:120] if text else ''}"

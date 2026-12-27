@@ -6,6 +6,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
@@ -15,7 +16,7 @@ from rurbot import __version__
 from rurbot import state as state_mod
 from rurbot import upgrade
 from rurbot.paths import Paths
-from rurbot.proc import RurbotError
+from rurbot.proc import RurbotError, run
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -85,6 +86,10 @@ def test_assistant_update_needs_a_checked_candidate(home, monkeypatch):
         sm.update(home, apply_it=True)
 
 
+def _nothing_installed(cmd, **kw):
+    return subprocess.CompletedProcess(cmd, 0, "", "") if "tool" in cmd else run(cmd, **kw)
+
+
 @pytest.mark.parametrize("used_by", ["the app", "a chat", ""])
 def test_an_update_says_when_the_old_version_is_still_in_use(tmp_path, home, monkeypatch, capsys, used_by):
     from rurbot import desktop, restore
@@ -95,7 +100,7 @@ def test_an_update_says_when_the_old_version_is_still_in_use(tmp_path, home, mon
     point.mkdir(parents=True)
     (point / "point.json").write_text("{}")
     monkeypatch.setattr(upgrade, "make_point", lambda *a: point)
-    monkeypatch.setattr(upgrade, "_uv", lambda: "true")
+    monkeypatch.setattr(upgrade, "run", _nothing_installed)
     monkeypatch.setattr(upgrade, "_rurbot_cli", lambda *a, **k: 0)
     monkeypatch.setattr(upgrade, "_verify_running", lambda *a, **k: [])
     monkeypatch.setattr(desktop, "_running", lambda p: used_by == "the app")
@@ -298,3 +303,93 @@ def test_rollback_only_removes_the_database_copy_it_made(home, monkeypatch, memo
     assert earlier.exists()
     mine = [p for p in home.hindsight.glob("pgdata.rolled-back-*") if p != earlier]
     assert bool(mine) is own_copy_left
+
+
+def test_windows_moves_the_running_program_out_of_the_way(tmp_path, monkeypatch):
+    tool = tmp_path / "tools" / "rurbot"
+    (tool / "Scripts").mkdir(parents=True)
+    (tool / "Scripts" / "python.exe").write_text("running")
+    command = tmp_path / ".local" / "bin" / "rurbot.exe"
+    command.parent.mkdir(parents=True)
+    command.write_text("running")
+    monkeypatch.setattr(upgrade.Path, "home", lambda: tmp_path)
+    monkeypatch.setattr(upgrade, "_tool_dir", lambda: tool.parent)
+    monkeypatch.setattr(upgrade.sys, "platform", "linux")
+    upgrade._set_program_aside()
+    assert tool.exists() and command.exists()  # elsewhere files in use can be replaced
+    monkeypatch.setattr(upgrade.sys, "platform", "win32")
+    upgrade._set_program_aside()
+    assert not tool.exists() and not command.exists()
+    aside = next((tmp_path / "rurbot-old-program").iterdir())  # on the same drive, or it couldn't be moved
+    assert (aside / "rurbot" / "Scripts" / "python.exe").read_text() == "running" and (aside / "rurbot.exe").exists()
+    upgrade._set_program_aside()  # nothing there any more: a rollback after a failed update
+    assert not aside.exists()
+
+
+def test_the_program_from_before_comes_back_when_the_new_one_cannot_be_installed(tmp_path, monkeypatch):
+    """On Windows it was moved away first; without it there would be no `rurbot` to go back with."""
+    monkeypatch.setattr(upgrade.sys, "platform", "win32")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    tools = tmp_path / "uv" / "tools"
+    monkeypatch.setattr(upgrade, "_tool_dir", lambda: tools)
+    (tools / "rurbot").mkdir(parents=True)
+    (tools / "rurbot" / "old").touch()
+    command = tmp_path / ".local" / "bin" / "rurbot.exe"
+    command.parent.mkdir(parents=True)
+    command.write_text("old")
+
+    def fail(cmd, **kw):
+        (tools / "rurbot").mkdir()  # half of the new one
+        raise RurbotError("no internet")
+    monkeypatch.setattr(upgrade, "run", fail)
+    monkeypatch.setattr(upgrade, "_uv", lambda: "uv")
+    with pytest.raises(RurbotError, match="no internet"):
+        upgrade._install_program(tmp_path / "src")
+    assert (tools / "rurbot" / "old").exists() and command.read_text() == "old"
+
+
+# An update is finished by the version from before: it has its own paths, proc and state in memory and loads other
+# modules new from the disk. So those can ask these three only for what 0.1.0a5 and 0.1.0a6 have; new helpers go into
+# files.py. A name can join this list once nobody updates from a version without it.
+IN_EVERY_VERSION = {
+    "paths": {"Paths", "rurbot_home"},
+    "proc": {"RurbotError", "event", "json_mode", "log", "mask", "ok", "phase", "run", "say", "scrub", "set_json", "set_log",
+             "set_phases", "step", "warn"},
+    "state": {"DEFAULTS", "bank_generation_id", "leaves", "load", "merge3", "own_changes", "save"}}
+
+
+def test_the_version_before_can_finish_its_update():
+    import ast
+    for f in (REPO / "src" / "rurbot").rglob("*.py"):
+        for node in ast.walk(ast.parse(f.read_text())):
+            if isinstance(node, ast.ImportFrom) and node.level and node.module in IN_EVERY_VERSION:
+                assert {n.name for n in node.names} <= IN_EVERY_VERSION[node.module], f"{f.name}:{node.lineno}"
+
+
+UPDATE_UNTIL_THE_FILES_CHANGE = """
+import sys
+from pathlib import Path
+from rurbot import paths, state, upgrade
+home, point, src = map(Path, sys.argv[1:])
+
+
+def install(_src):
+    print(*(m for m in sys.modules if m.startswith("rurbot.")))
+    sys.exit()
+
+
+upgrade.make_point, upgrade._install_program = lambda *a: point, install
+p = paths.Paths(home)
+st = state.load(p.state_file)
+upgrade.apply(p, st, str(src), st["upgrades"]["candidate"])
+"""
+
+
+def test_an_update_loads_all_it_needs_before_the_files_change(tmp_path, home):
+    src = _source(tmp_path)
+    upgrade.check(home, state_mod.load(home.state_file), str(src))
+    (tmp_path / "point.json").write_text("{}")
+    cp = subprocess.run([sys.executable, "-c", UPDATE_UNTIL_THE_FILES_CHANGE, home.home, tmp_path, src],
+                        capture_output=True, text=True)
+    assert {f"rurbot.{m}" for m in ("desktop", "restore", "backup", "hermes", "selfmanage", "memory.server",
+                                    "memory.ops")} <= set(cp.stdout.splitlines()[-1].split()), cp.stderr

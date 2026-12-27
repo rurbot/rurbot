@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from . import bundle as bundle_mod
-from . import download, platform_info, runner
+from . import download, platform_info, runner, windows
 from .paths import Paths
 from .proc import RurbotError, ok, run, step, warn
 
@@ -97,9 +97,9 @@ def install(paths: Paths, bundle: dict[str, Any]) -> str:
         own_updates(paths, False)
         ok(f"Hermes Agent {h['tag']} already installed")
         return h["commit"]
-    step(f"installing Hermes Agent {h['tag']} (official installer, pinned to {h['commit'][:10]})")
+    step(f"installing Hermes Agent {h['tag']} (official installer, pinned to {h['commit'][:10]}); this can take 5 to 20 minutes")
     cache = paths.home / "cache"
-    before = snapshot_shims()
+    before, user_path = snapshot_shims(), windows.user_path()
     own_updates(paths, True)
     try:
         if platform_info.system() == "windows":
@@ -121,6 +121,7 @@ def install(paths: Paths, bundle: dict[str, Any]) -> str:
                 time.sleep(30)
                 run(args, env=env(paths), quiet=True, timeout=3600)
     finally:
+        windows.restore_user_path(user_path, str(paths.hermes_home / "bin"))
         restored = restore_shims(before)
         if restored:
             ok("kept your existing command-line launchers unchanged" if any(before[p] for p in restored)
@@ -149,9 +150,9 @@ def hermes_python(paths: Paths) -> Path | None:
 
 
 def hermes(paths: Paths, *args: str, capture: bool = True, check: bool = True, timeout: float | None = 600,
-           input_text: str | None = None, extra_env: dict[str, str] | None = None):
+           input_text: str | None = None, extra_env: dict[str, str] | None = None, cwd: Path | None = None):
     return run([str(paths.hermes_bin), *args], env={**env(paths), **(extra_env or {})}, capture=capture, check=check,
-               timeout=timeout, input_text=input_text)
+               timeout=timeout, input_text=input_text, cwd=cwd)
 
 
 def _yaml_value(v: Any) -> str:
@@ -284,7 +285,9 @@ def configure(paths: Paths, st: dict[str, Any], api_key: str | None, hindsight_k
         if v is None:
             continue
         config_set(paths, k, v)
-    from . import providers
+    from . import access, providers
+    if not access.LOCKS_HERE:  # with the lock, its first command makes the folder
+        access.workspace(st).mkdir(parents=True, exist_ok=True)
     values = {"HINDSIGHT_API_KEY": hindsight_key, **runner.NO_USAGE_REPORTS}
     if st["model"].get("provider"):
         p = providers.get(st["model"]["provider"])
@@ -446,8 +449,8 @@ def ollama_windows(paths: Paths, base_url: str, models: list[str]) -> tuple[dict
             "        out[m] = None\n"
             "print(json.dumps([out, MINIMUM_CONTEXT_LENGTH]))")
     try:
-        windows, minimum = json.loads(_hermes_py(paths, code))
-        return {k: (int(v) if v else None) for k, v in windows.items()}, int(minimum)
+        sizes, minimum = json.loads(_hermes_py(paths, code))
+        return {k: (int(v) if v else None) for k, v in sizes.items()}, int(minimum)
     except (ValueError, TypeError, RurbotError):
         return {}, 64_000
 
@@ -493,7 +496,7 @@ def device_signin(paths: Paths, hermes_provider: str, timeout: float = 900) -> N
     full = dict(os.environ)
     full.update(env(paths))
     proc_ = subprocess.Popen(args, env=full, stdin=subprocess.DEVNULL if json_mode() else None,
-                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     import threading
     timer = threading.Timer(timeout, proc_.kill)  # one overall deadline, even if the sign-in hangs silently
     timer.daemon = True

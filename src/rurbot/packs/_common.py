@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .. import hermes
+from .. import hermes, windows
 from ..paths import Paths
 from ..proc import run
 
@@ -21,6 +21,7 @@ def venv(paths: Paths, pack: str, python: str = "3.12") -> Path:
     py = root / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
     if not py.exists():
         run([uv_bin(), "venv", "--python", python, str(root)], quiet=True)
+    windows.python_finds_runtime(paths, py)
     return py
 
 
@@ -58,9 +59,11 @@ def venv_bin(py: Path, name: str) -> Path:
 
 def hermes_tool(paths: Paths, name: str) -> Path | None:
     """A binary Hermes' package manager installed (ffmpeg, node, ...), else one on PATH."""
-    for cand in sorted((paths.hermes_home / "tools").rglob(name)) + sorted((paths.hermes_home / "tools").rglob(f"{name}.exe")):
-        if cand.is_file() and cand.stat().st_mode & 0o111:
-            return cand
+    for file in (f"{name}.exe", f"{name}.cmd") if sys.platform == "win32" else (name,):
+        # the outermost first: npm carries another npm.cmd inside it that doesn't work there
+        for cand in sorted((paths.hermes_home / "tools").rglob(file), key=lambda f: (len(f.parts) * (sys.platform == "win32"), f)):
+            if cand.is_file() and cand.stat().st_mode & 0o111:
+                return cand
     found = shutil.which(name)
     return Path(found) if found else None
 

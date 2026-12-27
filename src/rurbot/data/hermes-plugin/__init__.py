@@ -43,6 +43,7 @@ if Path(__file__).with_name("standing.py").is_file():  # standalone copy in Herm
     standing, redact = _load("standing"), _load("redact")
 else:  # inside the rurbot package
     from rurbot import redact, standing
+WINDOWS = os.name == "nt"
 BROWSER_LOCKED = [False]  # set by register() once the browser helper starts through the lock
 
 # Never allowed, whatever the approval settings (regexes on the normalized command).
@@ -142,8 +143,11 @@ def _norm(cmd: str) -> str:
 
 
 def _paths_text(raw: str) -> str:
-    """The command with quotes and escapes removed, for spotting file paths."""
-    return re.sub(r"[\"'`\\]", "", raw.lower()).replace("~/", "/~/")
+    """The command with quotes and escapes removed, for spotting file paths. On Windows a backslash may be an escape
+    (Git Bash) or part of a path, so both readings are in it."""
+    text = re.sub(r"[\"'`]", "", raw.lower())
+    text = " ".join([text.replace("\\", ""), *([re.sub(r"\\+", "/", text)] if WINDOWS and "\\" in text else [])])
+    return text.replace("~/", "/~/")
 
 
 def _show(raw: str) -> str:
@@ -186,12 +190,12 @@ def _version_before_edit(raw_path: str) -> None:
     env = {**os.environ, **env}
     try:
         st = subprocess.run([*git, "status", "--porcelain", "--", rel], capture_output=True, text=True, timeout=30,
-                            env=env)
+                            env=env, **box.HIDDEN)
         if st.returncode != 0 or not st.stdout.strip():
             return  # not a repo, ignored by git, or already versioned as it is
-        subprocess.run([*git, "add", "--", rel], capture_output=True, timeout=30, env=env)
+        subprocess.run([*git, "add", "--", rel], capture_output=True, timeout=30, env=env, **box.HIDDEN)
         subprocess.run([*git, "commit", "-q", "--only", "-m", f"before an assistant edit: {rel}", "--", rel],
-                       capture_output=True, timeout=60, env=env)
+                       capture_output=True, timeout=60, env=env, **box.HIDDEN)
     except (OSError, subprocess.SubprocessError):
         return
 
@@ -233,7 +237,7 @@ def _file_tool(tool_name: str, args: dict):
 
 
 def locked() -> bool:
-    return (_state().get("access") or {}).get("sandbox", "on") != "off"
+    return not WINDOWS and (_state().get("access") or {}).get("sandbox", "on") != "off"
 
 
 # Python names a page visit doesn't need: they reach files, programs or the network directly
@@ -385,11 +389,15 @@ def guard(tool_name: str = "", args: dict | None = None, **_kw):
     return None
 
 
-SELF_GUIDE = """## Managing yourself (rurbot)
+FOLDERS = """- Folders: you reach only your files folder, the wiki and folders the user shared. When a task needs another one,
+  say which and why, then `rurbot self folder share <folder> [--read-only] [--days N]`; `folder list`, `folder remove`."""
+# without the lock (on Windows, or switched off)
+FOLDERS_OPEN = """- Folders: nothing stops you from reaching all of the user's files, so take care. Work in `rurbot-files` in their home
+  folder. Before you read or change anything elsewhere that they didn't name, say which folder and why, and wait."""
+SELF_GUIDE = f"""## Managing yourself (rurbot)
 The user never runs commands or edits settings: you do it for them with the `rurbot` tool. Its `args` are the words
 after `rurbot`: for `rurbot self status` pass ["self", "status"]. These commands don't work in the terminal.
-- Folders: you reach only your files folder, the wiki and folders the user shared. When a task needs another one,
-  say which and why, then `rurbot self folder share <folder> [--read-only] [--days N]`; `folder list`, `folder remove`.
+{FOLDERS}
 - `rurbot self status` shows names, uses, packs, rules, upgrade policy and recent changes (JSON).
 - `rurbot self set <key> <value>`: user.name, user.aliases, user.uses, user.timezone, user.language,
   agent.name, upgrades.policy (ask|notify), upgrades.auto_rollback (yes|no), network.allow_lan (yes|no),
@@ -453,7 +461,8 @@ SECTION_MAX = 4000
 def prompt_section(_session_info=None) -> str:
     st = _state()
     name = st.get("agent", {}).get("name") or "rurbot"
-    parts = [SELF_GUIDE.replace("(rurbot)", f"({name})")]
+    guide = SELF_GUIDE if locked() else SELF_GUIDE.replace(FOLDERS, FOLDERS_OPEN)
+    parts = [guide.replace("(rurbot)", f"({name})")]
     up = st.get("upgrades", {})
     if up.get("pending"):
         how = ("Tell the user once, briefly, then run `rurbot self update apply --commit <full commit>` if they agree."
@@ -611,7 +620,7 @@ def rurbot_command(raw_args: str = "", **_kw) -> str:
     exe = _rurbot_home() / "bin" / "rurbot"
     try:
         cp = subprocess.run([str(exe), "panel", "chat", "--", *str(raw_args or "").split()[:2]],
-                            capture_output=True, text=True, timeout=1900,
+                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1900, **box.HIDDEN,
                             env={**os.environ, "RURBOT_HOME": str(_rurbot_home()), "NO_COLOR": "1"})
     except (OSError, subprocess.SubprocessError) as exc:
         return f"rurbot couldn't run ({exc}). Open rurbot Repair from the menu."
@@ -633,8 +642,28 @@ def _connect_lock(ctx) -> None:
         log.exception("rurbot: the browser helper can't be locked, so it stays off")
 
 
+def _search_quietly() -> None:
+    """The web search's library looks up names itself, over a port open to every network. Windows then asks the person
+    whether its firewall should let "Python" through. It can leave the lookup to Windows instead."""
+    from plugins.web.ddgs import provider
+    spawn = provider._spawn_worker
+    if getattr(spawn, "rurbot", False):
+        return
+
+    def start(env):
+        own = str(Path(__file__).with_name("search"))
+        return spawn({**env, "PYTHONPATH": os.pathsep.join(filter(None, [own, env.get("PYTHONPATH")]))})
+    start.rurbot = True
+    provider._spawn_worker = start
+
+
 def register(ctx):
     ctx.register_hook("pre_tool_call", guard)  # the guard first: it must load even if the rest fails
+    if WINDOWS:
+        try:
+            _search_quietly()
+        except Exception:  # noqa: BLE001  (searching works without it)
+            pass
     if locked():
         _connect_lock(ctx)
     try:

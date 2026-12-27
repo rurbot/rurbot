@@ -4,9 +4,11 @@
 the user's own backup times, and keeping data across a reinstall."""
 import io
 import json
+import os
 import shutil
 import sqlite3
 import subprocess
+import sys
 import threading
 import zipfile
 from datetime import datetime, timedelta, timezone
@@ -229,6 +231,37 @@ def test_backup_leaves_out_programs_and_live_databases_but_keeps_keys(home, monk
         assert not any(kept == s or kept.startswith(s + "/") for s in backup.SKIP)
 
 
+def test_backup_leaves_out_what_can_be_downloaded_again(home, monkeypatch, dump_ok):
+    fake = FakeRestic(home)
+    monkeypatch.setattr(backup, "_restic", fake)
+    backup.run_backup(home, _drive(home))
+    for folder in ("desktop", "packs/*/*.log", "packs/*/models", "packs/*/npm", "desktop-data/*Cache*"):
+        assert str(home.home / folder) in fake.calls[0]
+
+
+def test_a_file_in_use_makes_a_labelled_partial_backup(home, monkeypatch, dump_ok):
+    """Windows doesn't let a file be read that another program keeps for itself."""
+    st, busy = _drive(home), str(home.home / "data" / "open [1].md")
+    left_out = busy.replace("[", "?")  # restic takes what it leaves out for a pattern
+
+    class Busy(FakeRestic):
+        def __call__(self, paths, st, *args, check=True):
+            cp = super().__call__(paths, st, *args, check=check)
+            if args[0] == "backup" and left_out not in args:
+                cp.returncode = 3
+                cp.stderr = json.dumps({"message_type": "error", "error": {"message": "in use"}, "during": "archival",
+                                        "item": busy})
+            return cp
+    fake = Busy(home)
+    monkeypatch.setattr(backup, "_restic", fake)
+    backup.run_backup(home, st)
+    assert [c[0] for c in fake.calls][:3] == ["backup", "forget", "backup"] and fake.calls[1][1] == "abcdef1234"
+    said = json.loads(fake.kept[backup.ABOUT])["problems"][0]
+    assert "partial" in fake.calls[2] and "open [1].md" in said and "not allowed to be read" in said
+    saved = state_mod.load(home.state_file)["backup"]
+    assert saved["last_kind"] == "partial" and "open [1].md" in saved["last_omissions"][0]
+
+
 def test_missing_drive_fails_and_is_recorded(home, monkeypatch, dump_ok):
     st = state_mod.load(home.state_file)
     monkeypatch.setattr(backup, "_restic", FakeRestic(home))
@@ -379,7 +412,10 @@ def _staged(tmp_path, home, monkeypatch, about=None, dump=b"PGDMP fake", chats=T
         c.close()
     (now / backup.ABOUT).write_text(json.dumps(about or {"format": backup.FORMAT, "created": "2026-12-23T10:00",
                                                          "problems": [], "counts": {"memories": 4}}))
-    monkeypatch.setattr(backup, "pg_bin", lambda tool: "true" if dump.startswith(b"PGDMP") else "false")
+    checker, code = tmp_path / "pg_restore.cmd", 0 if dump.startswith(b"PGDMP") else 1
+    checker.write_text(f"@exit /b {code}\n" if os.name == "nt" else f"#!/bin/sh\nexit {code}\n")
+    checker.chmod(0o755)
+    monkeypatch.setattr(backup, "pg_bin", lambda tool: str(checker))
     return tmp_path / "staged"
 
 
@@ -504,16 +540,27 @@ def test_reinstall_brings_back_the_final_snapshot_only(home, monkeypatch):
 
 def test_restore_refuses_only_for_what_a_person_uses(home, monkeypatch):
     from rurbot import desktop
-    gw = (101, f"python3 -m hermes_cli.main --profile default gateway run --quiet {home.hermes_home}/")
-    chat = (102, f"python3 {home.hermes_home}/hermes-agent/hermes chat")
+    from rurbot.processes import Program
+    hermes = f"{home.hermes_home}{os.sep}"
+    gw = Program(101, 1, [f"{hermes}tools/python/bin/python3", "-m", "hermes_cli.main", "gateway", "run", "--quiet"])
+    chat = Program(102, 50, [f"{hermes}tools/python/bin/python3", f"{hermes}hermes-agent/hermes", "chat"])
+    # what Hermes leaves running after the assistant used its browser or another program
+    watcher = Program(103, 101, ["/bin/sh", f"{hermes}hermes-agent/hermes_cli/process_supervisor.sh", "101"])
+    browser = Program(104, 1, [f"{hermes}tools/chromium-1/chrome", f"--user-data-dir={hermes}cache/browser"])
+    tool = Program(106, 105, [f"{hermes}tools/python/bin/python3", f"{hermes}hermes-agent/tools/kernel.py"])
+    shell = Program(105, 101, ["bash"])
+    daemon = Program(107, 1, [f"{hermes}tools/python/bin/python3", "-m", "browser_harness.daemon"])
     monkeypatch.setattr(desktop, "_running", lambda p: False)
-    monkeypatch.setattr(restore, "_hermes_processes", lambda p: [gw])
-    assert restore._hermes_running(home) is False  # the background service alone doesn't block a restore
-    monkeypatch.setattr(restore, "_hermes_processes", lambda p: [gw, chat])
-    assert restore._hermes_running(home) is True  # a chat in a terminal does
-    monkeypatch.setattr(restore, "_hermes_processes", lambda p: [])
+
+    def refused(*running):
+        monkeypatch.setattr(restore.processes, "running", lambda: list(running))
+        return restore._hermes_running(home)
+    assert refused(gw) is False  # the background service alone doesn't block a restore
+    assert refused(gw, watcher, browser, shell, tool, daemon) is False  # nor do its helpers
+    assert refused(gw, watcher, chat) is True  # a chat in a terminal does
+    assert refused(chat) is True
     monkeypatch.setattr(desktop, "_running", lambda p: True)
-    assert restore._hermes_running(home) is True  # and so does the app's window
+    assert refused() is True  # and so does the app's window
 
 
 def test_background_service_is_stopped_before_anything_moves(home, monkeypatch):
@@ -531,12 +578,28 @@ def test_background_service_is_stopped_before_anything_moves(home, monkeypatch):
     assert calls == [("gateway", "stop")]
 
 
+def test_a_background_service_that_ends_by_itself_is_no_problem(home, monkeypatch):
+    from rurbot import hermes
+    procs = [(101, f"python3 -m hermes_cli.main gateway run {home.hermes_home}/")]
+
+    def kill(pid, sig):
+        procs.clear()  # it ended just now, with the program that started it
+        raise ProcessLookupError(pid)
+    ticks = iter(range(0, 1000, 15))
+    monkeypatch.setattr("time.monotonic", lambda: next(ticks))
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    monkeypatch.setattr(restore, "_hermes_processes", lambda p: list(procs))
+    monkeypatch.setattr(hermes, "hermes", lambda *a, **k: None)
+    monkeypatch.setattr("os.kill", kill)
+    restore._stop_background(home)
+
+
 def test_a_command_the_assistant_runs_knows_it_is_inside_the_gateway(home, monkeypatch):
     import os
     gateway = f"python3 -m hermes_cli.main gateway run {home.hermes_home}/"
     monkeypatch.setattr(restore, "_hermes_processes", lambda p: [(os.getppid(), gateway)])
     assert restore.inside_background(home) is True
-    other = subprocess.Popen(["sleep", "30"])
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
     monkeypatch.setattr(restore, "_hermes_processes", lambda p: [(other.pid, gateway)])
     assert restore.inside_background(home) is False
     other.kill()
@@ -613,6 +676,23 @@ def test_restore_does_not_claim_missing_gateway_is_installed(tmp_path, home, mon
     assert not st["model"]["provider"]  # don't silently go direct
 
 
+def test_restore_leaves_out_what_was_running_at_the_time_of_the_backup(tmp_path, home, monkeypatch):
+    """Brought back, Hermes' note that its background service runs can keep the real one from starting."""
+    _restorable(tmp_path, home, monkeypatch)
+    old = next((tmp_path / "staged").rglob("rurbot.toml")).parent / "hermes"
+    for folder in (old, old / "profiles" / "work", old / "skills" / "mine"):
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in ("gateway.pid", "gateway_state.json", "processes.json", "SOUL.md"):
+            (folder / name).write_text("from the backup")
+    (home.hermes_home / "gateway_state.json").write_text("stopped")
+    restore.restore(home, "/x", "k")
+    here = home.hermes_home
+    assert (here / "gateway_state.json").read_text() == "stopped"
+    assert not (here / "gateway.pid").exists() and not (here / "processes.json").exists()
+    assert [f.name for f in (here / "profiles" / "work").iterdir()] == ["SOUL.md"]
+    assert (here / "SOUL.md").exists() and len(list((here / "skills" / "mine").iterdir())) == 4  # a person's files
+
+
 def test_partial_backup_is_refused_with_what_is_missing(tmp_path, home, monkeypatch):
     ran = _restorable(tmp_path, home, monkeypatch, about=PARTIAL)
     with pytest.raises(RurbotError) as err:
@@ -636,6 +716,18 @@ def test_partial_restore_keeps_this_computers_memory_and_chats(tmp_path, home, m
     assert result["counts"]["memories"] == 4  # not checked against the 40 that aren't in the backup
     out = capsys.readouterr()
     assert "memory database" in out.out + out.err
+
+
+def test_voice_doesnt_run_while_its_files_are_replaced(tmp_path, home, monkeypatch):
+    from types import SimpleNamespace
+    _restorable(tmp_path, home, monkeypatch, about=PARTIAL)
+    did, move = [], shutil.move
+    monkeypatch.setattr(restore, "ServiceManager", lambda p: SimpleNamespace(
+        is_running=lambda n: n == "voice", stop=lambda n: did.append(f"stop {n}"),
+        start=lambda n: did.append(f"start {n}")))
+    monkeypatch.setattr(restore.shutil, "move", lambda *a: did.append("replace") or move(*a))
+    restore.restore(home, "/usb", "key", partial=True)
+    assert did[0] == "stop voice" and "replace" in did[1:did.index("start voice")]
 
 
 def test_a_backup_wrongly_marked_complete_can_be_restored_as_partial(tmp_path, home, monkeypatch):

@@ -57,7 +57,8 @@ def after_update(paths, st) -> None:
 
 def verify(paths, st):
     """A real search and a real page through Hermes' own web tools, with what this pack configured."""
-    code = ("import asyncio, json\nfrom tools.web_tools import web_extract_tool, web_search_tool\n"
+    code = ("import asyncio, json\nfrom hermes_cli.plugins import discover_plugins\ndiscover_plugins()\n"
+            "from tools.web_tools import web_extract_tool, web_search_tool\n"
             "r = json.loads(web_search_tool('Linux kernel', limit=3))\n"
             "hits = ((r.get('data') or {}).get('web')) or []\n"
             "p = json.loads(asyncio.run(web_extract_tool(['https://example.com'])))\n"

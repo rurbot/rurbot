@@ -4,7 +4,7 @@
 
 A personal AI assistant that you install on your own computer. It keeps a memory of your conversations and
 notes there. You talk with it in a desktop app or in a terminal. Optional add-ons ("packs")
-add web search, a browser, voice, coding help and Linux administration.
+add web search, a browser, voice, coding help and looking after computers.
 
 The assistant and its memory run on your computer. The thinking is usually done by an AI service you choose, over
 the internet, so it is **not** an offline program unless you use a local model. See
@@ -15,12 +15,15 @@ rurbot is a thin layer over open-source parts:
 - [Hindsight](https://github.com/vectorize-io/hindsight): long-term memory.
 - A memory folder you own: plain text files with their history in git.
 
-> **Early test version (0.1.0a6), Linux only.** Try it with data you can afford to lose, and don't rely on it as
+> **Early test version (0.1.0a7).** Try it with data you can afford to lose, and don't rely on it as
 > your only copy of anything. Reviews before this release found ways to lose data and incomplete recovery. The ones
-> we know of are fixed or the feature is switched off, but there may be more. This version was tested in fresh
-> containers; on a physical computer it has had one user so far (see [Known limits](#known-limits)).
+> we know of are fixed or the feature is switched off, but there may be more. On Linux it was tested in fresh
+> containers, and one user so far has it on a physical computer. On Windows it was tested on one virtual computer
+> (see [Known limits](#known-limits)).
 
 ## Install
+
+### Linux
 
 Open a terminal, paste one of these lines and press Enter:
 
@@ -49,15 +52,39 @@ ask whoever manages it to install `git` and `curl` first (Linux Mint comes witho
 The first conversation asks the rest: what to call you and the assistant, what you'll use it for, your rules, how
 to handle updates, and whether to set up a backup. You can change these later by asking.
 
-**You need:**
-- Linux on a normal PC (x86_64). Tested on Ubuntu 24.04; one user has it on Linux Mint 27. ARM64 has download entries but is untested.
-- Linux version 6.2 or newer (the "kernel"; `uname -r` shows it). On an older one the assistant can talk, but it
-  cannot run any commands.
+### Windows 11
+
+Windows support is new and has had far less testing than Linux. **Windows has no file lock like the one on Linux: the
+assistant can reach every file your account can** (see [Safety](#on-windows)).
+
+Open **Terminal** or **PowerShell** from the Start menu, normally and *not* as administrator. Paste this line and
+press Enter:
+
+```powershell
+irm https://raw.githubusercontent.com/rurbot/rurbot/stable/install/install.ps1 | iex
+```
+
+From a copy of the source code:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File install\install.ps1 -Source "$PWD"
+```
+
+It needs no administrator rights and asks for no password. It brings its own Git and Microsoft's C++ runtime. At the
+end you find **rurbot** and **rurbot Repair** in the Start menu. The app isn't signed, so Windows may warn about an
+unknown publisher when it first opens.
+
+### What you need
+- **Linux** on a normal PC (x86_64). Tested on Ubuntu 24.04; one user has it on Linux Mint 27. ARM64 has download entries but is untested.
+  It needs Linux version 6.2 or newer (the "kernel"; `uname -r` shows it). On an older one the assistant can talk,
+  but it cannot run any commands.
+- **or Windows 11**, version 22H2 or newer, on an Intel or AMD processor. Windows 10 and ARM computers are not
+  supported.
 - 8 GB of free disk space (about 6 GB if you leave out the voice pack). A repair of an existing install needs 2 GB.
 - An internet connection, and an AI service: a subscription, a paid or free API key, or a local model.
 
-**The desktop app** is installed too (about 150 MB). The first time it opens, your system may ask for your password
-once, so that the app can run with its protection switched on. Without a screen, or if you say no, you chat with
+**The desktop app** is installed too (about 150 MB). The first time it opens on Linux, your system may ask for your
+password once, so that the app can run with its protection switched on. Without a screen, or if you say no, you chat with
 `rurbot` in a terminal. **rurbot Repair** (a page in your web browser) is for setup and fixes.
 
 rurbot keeps its files in `~/.rurbot`. It also puts the `rurbot` command in `~/.local/bin`, keeps its database
@@ -129,7 +156,7 @@ in the conversation.
 | `browser` | A browser the assistant uses for web pages | containers |
 | `voice` | Speech recognition (25 languages) and an English voice, both on your computer | containers, simulated microphone |
 | `lang-bg` | Bulgarian voice; needs `voice` | containers, no microphone |
-| `coding` | A coding worker (OpenCode) in separate git worktrees, under the same folder lock | containers, one AI service |
+| `coding` | A coding worker (OpenCode) in separate git worktrees, on Linux under the same folder lock | containers, one AI service |
 | `sysadmin` | Help with looking after computers: it checks what it can read, and gives you the exact commands for the rest (`sudo`, services, logs, SSH) | containers, install check |
 | `computer-use` | Operating desktop apps | installs; never used on a real desktop |
 | `local-models` | Use Ollama, LM Studio or llama.cpp | little; Ollama itself was tried during setup |
@@ -171,7 +198,15 @@ in the conversation.
 
 ## Safety
 
-### What the assistant can reach
+### On Windows
+
+**Nothing on Windows limits which files the assistant can reach.** Its commands, code and file tools run as you, so
+they can read, change and delete whatever your account can. rurbot still tells it to work in `rurbot-files`, asks you
+before sensitive actions, and refuses some, but those checks read text and can be wrong. Sharing folders does nothing
+there. Use it on a computer without files you can't afford to lose or show, or keep a backup of them. `rurbot doctor`
+reminds you of this.
+
+### What the assistant can reach on Linux
 
 Linux itself locks the commands and code the assistant runs, its file tools, and the helper and browser it uses
 for web pages.
@@ -270,24 +305,30 @@ is lost with the computer.
 
 ## Known limits
 
-**Tested so far** only on Ubuntu 24.04 in throwaway containers, the app on a virtual screen. Live AI tests used
+**Tested so far** on Linux only with Ubuntu 24.04 in throwaway containers, the app on a virtual screen. Live AI tests used
 OpenCode Go (DeepSeek) for chat and a small Ollama model; the other services in the list were not tried with real
 accounts.
 
-One user has installed the version before this one on a physical computer with Linux Mint 27: the installation, the
-app and the chat worked, and the problems reported from there are fixed in this version (see the
-[changelog](CHANGELOG.md)). The fixes themselves were tested in containers.
+One user has rurbot on a physical computer with Linux Mint 27: the installation, the app and the chat worked, and the
+problems reported from there have been fixed (see the [changelog](CHANGELOG.md)). The fixes themselves were tested in
+containers.
 
-**Not tested:** the app's password prompt, the nightly job and a restart on a physical computer (they were tested on a
+On **Windows 11** everything so far was tested on one virtual computer: installing, updating, going back to the version
+before, uninstalling, the app, memory, backup and restore, the nightly job, rurbot Repair, and the packs `search`,
+`browser`, `voice`, `lang-bg`, `coding`, `sysadmin` and `always-on`. `computer-use` was only installed. Not tried there: a
+physical computer, a microphone, restarting the computer, `local-models`, `model-gateway`, `evolve`, and antivirus programs
+other than Windows' own.
+
+**Not tested on Linux:** the app's password prompt, the nightly job and a restart on a physical computer (they were tested on a
 virtual one, with the XFCE desktop), GNOME and Wayland, ChatGPT-plan sign-in, a microphone, other Linux distributions, ARM64, and first-time users working alone.
 
-- Linux only. There is Windows and macOS code, but it is untested; the installers refuse to run there unless a
+- Linux and Windows 11 only. There is macOS code, but it is untested; the installer refuses to run there unless a
   tester overrides it.
 - Use it on a computer where only you have an account. The memory database only accepts connections from this
   computer, and each install has its own random password. Other shared-computer risks have not been tested.
 - One memory for everything. Projects are pages in it; private, separate project memories don't exist yet.
 - The coding and skill-improvement packs hand your AI key to their helper programs. The coding helper gets only that
-  one key and runs under the folder lock, but it can use the internet.
+  one key and on Linux runs under the folder lock, but it can use the internet.
 - The desktop app is Hermes' app with rurbot's name and look, for x86_64 only. Hermes' own cloud
   services inside it keep their own names and terms.
 - The voice pack speaks English (and Bulgarian with `lang-bg`). It may say unusual names

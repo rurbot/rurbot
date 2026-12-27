@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__, backup, bundle as bundle_mod, datarepo, download, hermes, platform_info, proc
-from . import schedule, state as state_mod
+from . import schedule, state as state_mod, windows
 from .memory import ops, server
 from .paths import Paths
 from .proc import RurbotError, ok, say, step, warn
@@ -55,6 +55,7 @@ def preflight(paths: Paths) -> None:
     if not good:
         raise RurbotError(f"this computer is not supported: {what}")
     ok(f"platform: {what} ({platform_info.arch()})")
+    windows.check_names(paths)
     missing = [t for t in ("git",) + (("curl",) if platform_info.system() != "windows" else ()) if not shutil.which(t)]
     if missing:
         raise RurbotError(f"missing required tools: {', '.join(missing)} — install them and run again")
@@ -77,6 +78,8 @@ def detect_timezone() -> str:
     tz = os.environ.get("TZ", "")
     if tz and "/" in tz:
         return tz
+    if windows.WINDOWS:
+        return windows.timezone()
     lt = Path("/etc/localtime")
     if lt.is_symlink():
         target = str(lt.resolve())
@@ -167,6 +170,8 @@ def install_tools(paths: Paths, b: dict[str, Any]) -> None:
         step(f"installing {tool} {want} (checksum-verified)")
         download.install_tool(bundle_mod.tool_asset(b, tool), dest, paths.home / "cache")
         ver_file.write_text(want)
+    if windows.WINDOWS:
+        windows.install_runtime(paths, b)
     ok("gitleaks and restic ready")
 
 

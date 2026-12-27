@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import os
+
 from .. import hermes
 from ._common import remove_skills, skills_loadable, write_skill
 
@@ -19,16 +21,34 @@ POLICY = ("Always ESCALATE to the user: commands that modify /etc, systemd or la
           "anything run with sudo/doas/runas. Treat commands sent over ssh exactly like local ones. Read-only "
           "inspection (status, logs, listing) may proceed.")
 
-SKILLS = {
+HERE = {  # what the assistant can do itself depends on the computer it runs on
+    False: {
+        "linux-admin": """Your commands run in a locked space. They can read disk use, memory, processes, network state and most of
+   `/etc`; they can't use `sudo`, control services, read system logs, or use the user's SSH keys. Don't retry or work
+   around a refusal. For those, give the user""",
+        "windows-admin": """You run on Linux and can't reach a Windows computer: the user runs these commands there and pastes the results.""",
+        "ssh-inventory": """You can't use the user's SSH keys, so you can't sign in to these machines. Give the user"""},
+    True: {
+        "linux-admin": """You run on Windows. The Linux computer is another one, a container or WSL: check which before anything else.
+   Look yourself where you can. For changes, and for anything with `sudo`, give the user""",
+        "windows-admin": """You run on this Windows computer with the user's ordinary account, and nothing stops your commands: look as much
+as you need, but change something only after the user agreed to that exact change. What needs an administrator you
+can't do. Give the user the exact command for a Terminal opened with "Run as administrator"; never start one yourself.""",
+        "ssh-inventory": """Don't sign in to these machines with the user's SSH keys unless they ask you to for that task. Otherwise give the user"""}}
+
+
+def skills(windows: bool) -> dict[str, str]:
+    return {name: text.replace("@HERE@", HERE[windows][name]) for name, text in TEXTS.items()}
+
+
+TEXTS = {
     "linux-admin": """---
 name: linux-admin
 description: Diagnose and administer Linux systems safely (services, logs, disks, network, packages, updates).
 ---
 # Linux administration
 
-0. Your commands run in a locked space. They can read disk use, memory, processes, network state and most of
-   `/etc`; they can't use `sudo`, control services, read system logs, or use the user's SSH keys. Don't retry or work
-   around a refusal. For those, give the user one exact command to run in their own terminal, say what it does,
+0. @HERE@ one exact command to run in their own terminal, say what it does,
    and ask them to paste the result (without passwords or keys). Ask once whether they can use `sudo` here. If not,
    look for a way without it, or write down what whoever manages the computer should do.
 1. Inspect before changing. Yourself: `df -h`, `free -h`, `uptime`, `ps aux`, `ip a`, `ss -tln`, `/etc/os-release`.
@@ -46,7 +66,7 @@ description: Diagnose and administer Windows 11 machines with PowerShell (servic
 ---
 # Windows administration
 
-You run on Linux and can't reach a Windows computer: the user runs these commands there and pastes the results.
+@HERE@
 
 1. Inspect first: `Get-Service`, `Get-WinEvent -LogName System -MaxEvents 100`, `Get-Volume`,
    `Get-NetTCPConnection -State Listen`, `Get-ComputerInfo`, `winget list`.
@@ -64,11 +84,12 @@ description: Keep track of the user's machines and how they reach them over SSH,
   older installs may have `wiki/projects/infrastructure.md`): host, address, OS, role, SSH user, which key file to
   use — never the key itself. If there is none yet, ask the user whether to start it, and when they agree run
   `rurbot self project add "Infrastructure" --objective "the user's machines and how to reach them"`.
-- You can't use the user's SSH keys, so you can't sign in to these machines. Give the user the full command
+- @HERE@ the full command
   (`ssh <host> '<read-only command>'`) to run and paste back. Never ask for a private key or have one shared or copied.
 - When a host is new, ask the user for its role and add it to the inventory page.
 """,
 }
+SKILLS = skills(os.name == "nt")
 
 
 def install(paths, st) -> None:

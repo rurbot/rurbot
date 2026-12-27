@@ -19,6 +19,7 @@ import argparse
 import ctypes
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -199,7 +200,8 @@ class Voice:
             args = [self.cfg["piper"], "-m", info["model"], "-f", str(out)]
             if speed and abs(float(speed) - 1.0) > 0.01:
                 args += ["--length-scale", f"{1.0 / float(speed):.3f}"]
-            cp = subprocess.run(args, input=text.encode(), capture_output=True, timeout=300)
+            cp = subprocess.run(args, input=text.encode(), capture_output=True, timeout=300,
+                                env={**os.environ, "PYTHONUTF8": "1"})  # else it reads Windows' old code page
             if cp.returncode != 0 or not out.exists():
                 raise RuntimeError("piper failed: " + cp.stderr.decode(errors="replace")[-300:])
             return out.read_bytes()

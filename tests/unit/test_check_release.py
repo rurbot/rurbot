@@ -28,7 +28,8 @@ FILES = {
     "src/rurbot/release.py": 'REPOSITORY = "me/bot"\nCHANNEL = "stable"\n'
                              'FALLBACK = "git+https://example.invalid/rurbot.git@"\n',
     "src/rurbot/data/bundle.toml": f'[hermes]\ncommit = "0123456789abcdef"\n[desktop.linux-x86_64]\n'
-                                   f'url = "{URL}"\nsha256 = "{SHA}"\n',
+                                   f'url = "{URL}"\nsha256 = "{SHA}"\n[desktop.windows-x86_64]\n'
+                                   f'url = "{URL.replace("linux", "windows")}"\nsha256 = "{SHA}"\n',
     "install/install.sh": 'REPOSITORY="me/bot"\nS="git+https://github.com/$REPOSITORY.git@stable"\n',
     "install/install.ps1": '$Repository = "me/bot"\n',
     "README.md": "curl https://raw.githubusercontent.com/me/bot/stable/install/install.sh\n"
@@ -79,6 +80,8 @@ CASES = {
     "README disagrees": (edit("README.md", "me/bot", "you/bot"), "addresses disagree"),
     "README branch": (edit("README.md", "/stable/", "/main/"), "uses branch 'main'"),
     "channel": (edit("src/rurbot/release.py", '"stable"', '"dev"'), "CHANNEL is 'dev'"),
+    "no desktop pin for Windows": (edit(BUNDLE, "[desktop.windows-x86_64]", "[desktop.windows-arm64]"),
+                                   "no desktop app pinned for windows-x86_64"),
     "no desktop pin": (edit(BUNDLE, "[desktop.linux-x86_64]", "[desktop.linux-arm64]"), "no desktop app pinned"),
     "no checksum": (edit(BUNDLE, f'sha256 = "{SHA}"\n', ""), "malformed sha256"),
     "short checksum": (edit(BUNDLE, SHA, "abc"), "malformed sha256"),
@@ -131,8 +134,9 @@ def test_network_is_used_only_when_asked(checkout, monkeypatch):
     root = checkout()
     assert tool.check(root) == [] and seen == []
     problems = tool.check(root, online=True)
-    assert seen == [URL, "https://raw.githubusercontent.com/me/bot/stable/install/install.sh"]
-    assert len(problems) == 2
+    raw = "https://raw.githubusercontent.com/me/bot/stable/install/install."
+    assert seen == [URL, URL.replace("linux", "windows"), raw + "sh", raw + "ps1"]
+    assert len(problems) == 4
 
 
 def test_a_folder_without_git_is_refused(tmp_path):

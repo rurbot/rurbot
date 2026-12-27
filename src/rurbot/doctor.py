@@ -28,6 +28,10 @@ def _perm_ok(p) -> bool:
     return os.name == "nt" or (p.exists() and (p.stat().st_mode & 0o077) == 0)
 
 
+def private_files() -> str:
+    return "0600" if os.name != "nt" else "in your user folder, which Windows keeps from other ordinary accounts"
+
+
 def last_answer(paths, st):
     """When the current AI service last really answered: setup's test, or a chat reply after the switch."""
     import sqlite3
@@ -227,7 +231,7 @@ def checks(paths: Paths, st: dict[str, Any]) -> list[Check]:
                                                             "open it and type the password (or run `rurbot app fix-sandbox`)")
     add("desktop app", app)
 
-    add("secret files", lambda: ("ok", "0600") if all(_perm_ok(p) for p in (paths.hs_env, paths.hermes_home / ".env"))
+    add("secret files", lambda: ("ok", private_files()) if all(_perm_ok(p) for p in (paths.hs_env, paths.hermes_home / ".env"))
         else ("fail", "env files readable by others — run `rurbot install` to fix"))
 
     def repo():

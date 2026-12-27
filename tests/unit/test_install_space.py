@@ -38,6 +38,7 @@ def test_the_shell_installer_uses_the_same_figures():
     assert f"need={install.MIN_DISK_GB:.0f}" in text and f"need={install.MIN_DISK_REPAIR_GB:.0f}" in text
 
 
+@pytest.mark.linux
 def test_the_shell_installer_stops_before_downloading(tmp_path):
     fake = tmp_path / "bin"
     fake.mkdir()

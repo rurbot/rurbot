@@ -45,7 +45,7 @@ def verify(paths, st):
     import os
     import subprocess
     try:  # starting it proves its libraries are all there, not just the file
-        cp = subprocess.run([str(exe), "--version"], capture_output=True, text=True, timeout=60)
+        cp = subprocess.run([str(exe), "--version"], capture_output=True, text=True, errors="replace", timeout=60)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return False, f"{exe.name} won't start: {exc}"
     if cp.returncode != 0:

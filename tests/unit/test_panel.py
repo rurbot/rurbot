@@ -3,6 +3,8 @@
 """The shared core of the rurbot page, /rurbot and the Repair page: a fixed list of actions, checked arguments,
 one job at a time, honest job outcomes, and an overview that opens even when parts are broken."""
 import json
+import subprocess
+import sys
 
 import pytest
 
@@ -340,3 +342,26 @@ def test_a_gateway_that_does_not_restart_is_no_reason_to_undo_an_update(paths, u
     panel.after_update(paths, state_mod.load(paths.state_file))
     out = capsys.readouterr()
     assert "unit is masked" in out.out + out.err and "Restart rurbot" in out.out + out.err
+
+
+RUN_JOB = """
+import subprocess, sys
+from pathlib import Path
+from rurbot import panel, paths
+
+
+def run(*_a, **_k):
+    print("rurbot.selfmanage" in sys.modules)
+    sys.exit()
+
+
+subprocess.run = run
+panel.run_job(paths.Paths(Path(sys.argv[1])), ["update", "apply"])
+"""
+
+
+def test_an_update_job_has_loaded_what_it_needs_afterwards(paths):
+    """The job is an update when the files change; writing down how it ended must still work."""
+    (paths.home / "logs").mkdir(parents=True, exist_ok=True)
+    cp = subprocess.run([sys.executable, "-c", RUN_JOB, paths.home], capture_output=True, text=True, input="")
+    assert cp.stdout.strip() == "True", cp.stderr

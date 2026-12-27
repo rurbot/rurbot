@@ -23,7 +23,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import bundle as bundle_mod, download, hermes, platform_info, runner, state as state_mod
+from . import (access, bundle as bundle_mod, download, hermes, platform_info, processes, runner, state as state_mod,
+               windows)
 from .paths import Paths
 from .proc import RurbotError, event, ok, say, step, warn
 
@@ -58,11 +59,11 @@ def current(paths: Paths, st: dict[str, Any]) -> Path | None:
 
 
 def launcher(paths: Paths) -> Path:
-    return paths.bin / ("rurbot-app.cmd" if platform_info.system() == "windows" else "rurbot-app")
+    return paths.bin / "rurbot-app"
 
 
-def artifact_name(commit: str) -> str:
-    return f"rurbot-desktop-{commit[:12]}-{platform_info.system()}-{platform_info.arch()}.tar.gz"
+def artifact_name(commit: str, target: str | None = None) -> str:
+    return f"rurbot-desktop-{commit[:12]}-{target or platform_info.platform_key()}.tar.gz"
 
 
 # ------------------------------------------------------------------------------ install
@@ -112,7 +113,8 @@ def install(paths: Paths, b: dict[str, Any], st: dict[str, Any]) -> bool:
             tf.extractall(tmp, filter="data")
         inner = next((p for p in tmp.iterdir() if p.is_dir()), None)
         src_dir = inner if (inner and app_binary(inner).exists()) else tmp
-        shutil.rmtree(d, ignore_errors=True)
+        if d.exists():  # moved first: it may be open, and Windows doesn't delete files in use
+            d.rename(root(paths) / f"old-{time.time_ns()}")
         shutil.move(str(src_dir), str(d))
         shutil.rmtree(tmp, ignore_errors=True)
         if sha:
@@ -163,14 +165,11 @@ def _env(paths: Paths, st: dict[str, Any] | None = None) -> dict[str, str]:
 
 
 def _write_launcher(paths: Paths, d: Path) -> None:
+    if platform_info.system() == "windows":
+        return  # its menu entry starts `rurbot app`
     paths.bin.mkdir(parents=True, exist_ok=True)
     env = _env(paths, state_mod.load(paths.state_file))
     binary = app_binary(d)
-    if platform_info.system() == "windows":
-        lines = ["@echo off"] + [f'set "{k}={v}"' for k, v in env.items()]
-        lines += [f'set "PATH={paths.bin};%PATH%"', f'start "" "{binary}" %RURBOT_DESKTOP_FLAGS% %*']
-        launcher(paths).write_text("\r\n".join(lines) + "\r\n")
-        return
     q = shlex.quote  # every name and path is quoted: a name like O'Brien or a folder with spaces is ordinary
     body = "#!/bin/sh\n# rurbot desktop app launcher (written by rurbot)\n"
     body += "".join(f"export {k}={q(str(v))}\n" for k, v in env.items())
@@ -244,6 +243,8 @@ def _entry_exec(path: Path) -> str:
 
 
 def _write_menu_entry(paths: Paths, st: dict[str, Any], d: Path) -> None:
+    if platform_info.system() == "windows":
+        windows.menu_entry(paths, "app", (st.get("agent") or {}).get("name") or "rurbot", "Your personal AI assistant")
     if platform_info.system() != "linux":
         return
     name = _entry_text((st.get("agent") or {}).get("name") or "rurbot")
@@ -265,6 +266,8 @@ def _apps_dir() -> Path:
 
 def write_repair_entry(paths: Paths, st: dict[str, Any]) -> None:
     """The menu's "rurbot Repair": checks and fixes in the web browser, without the app or the AI."""
+    if platform_info.system() == "windows":
+        windows.menu_entry(paths, "repair", "rurbot Repair", "Check and fix rurbot, restore a backup, install updates")
     if platform_info.system() != "linux":
         return
     # always "rurbot Repair": every message, the recovery key file and the documents send people there by that name
@@ -299,6 +302,8 @@ def remove(paths: Paths) -> None:
     shutil.rmtree(root(paths), ignore_errors=True)
     shutil.rmtree(paths.home / "desktop-data", ignore_errors=True)
     launcher(paths).unlink(missing_ok=True)
+    if platform_info.system() == "windows":
+        windows.remove_menu_entries(paths)
     if platform_info.system() == "linux":
         apps = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "applications"
         (apps / f"{ENTRY_ID}.desktop").unlink(missing_ok=True)
@@ -402,9 +407,11 @@ def kickoff_session(paths: Paths, st: dict[str, Any]) -> str:
     ob = st.setdefault("onboarding", {})
     if ob.get("session"):
         return ob["session"]
+    files = access.workspace(st)  # Hermes works in the folder it was started from
+    files.mkdir(parents=True, exist_ok=True)
     # --source cli: a quiet one-off run is otherwise stored as "oneshot", which the app's chat list hides
     cp = hermes.hermes(paths, "chat", "-Q", "-q", KICKOFF, "--source", "cli", "--format", "stream-json",
-                       timeout=600, check=False)
+                       timeout=600, check=False, cwd=files)
     sid = ""
     for line in (cp.stdout or "").splitlines():
         try:
@@ -425,14 +432,24 @@ def kickoff_session(paths: Paths, st: dict[str, Any]) -> str:
 
 def launch(paths: Paths, *args: str) -> subprocess.Popen | None:
     """Start the app (or hand *args* to the one already running). None when it can't start at all."""
-    if not launcher(paths).exists() or not has_display():
+    env = dict(os.environ, RURBOT_LAUNCH_QUIET="1")
+    if platform_info.system() == "windows":
+        st = state_mod.load(paths.state_file)
+        d = current(paths, st)
+        if d is None:
+            return None
+        access.workspace(st).mkdir(parents=True, exist_ok=True)  # else new chats work in Hermes' program folder
+        env.update(_env(paths, st), PATH=os.pathsep.join([str(paths.bin), env.get("PATH", "")]))
+        cmd = [str(app_binary(d)), *shlex.split(env.get("RURBOT_DESKTOP_FLAGS", "")), *args]
+    elif launcher(paths).exists() and has_display():
+        cmd = [str(launcher(paths)), *args]
+    else:
         return None
-    cmd = ["cmd", "/c", str(launcher(paths)), *args] if platform_info.system() == "windows" else [str(launcher(paths)), *args]
     logf = paths.logs / "desktop-launch.log"
     logf.parent.mkdir(parents=True, exist_ok=True)
     with logf.open("ab") as out:
         return subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                start_new_session=True, env=dict(os.environ, RURBOT_LAUNCH_QUIET="1"))
+                                env=env, **processes.detached())
 
 
 def open_first_conversation(paths: Paths, st: dict[str, Any]) -> str:
@@ -478,14 +495,14 @@ def start_repair(paths: Paths, section: str = "") -> bool:
     """Open rurbot Repair in the web browser, in the background (it stops by itself when not used)."""
     if not has_display():
         return False
-    exe = paths.bin / "rurbot"
+    exe = paths.tool("rurbot")
     if not exe.exists():
         return False
     logf = paths.logs / "repair.log"
     logf.parent.mkdir(parents=True, exist_ok=True)
     with logf.open("ab") as out:
         subprocess.Popen([str(exe), "repair", *(["--section", section.lstrip("#")] if section else [])],
-                         stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+                         stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, **processes.detached())
     return True
 
 
@@ -521,6 +538,9 @@ def quit_app(paths: Paths, timeout: float = 60) -> bool:
     """Ask the open app to quit; True when it did. Never forced: it asks the user first when an answer is still
     being written."""
     for pid in _main_pids(paths):
+        if platform_info.system() == "windows":  # there SIGTERM ends a program without asking it
+            subprocess.run(["taskkill", "/PID", str(pid)], capture_output=True)
+            continue
         try:
             os.kill(pid, signal.SIGTERM)
         except ProcessLookupError:
@@ -536,17 +556,9 @@ def quit_app(paths: Paths, timeout: float = 60) -> bool:
 def _main_pids(paths: Paths) -> list[int]:
     """This rurbot's app window: its main program (not a helper or background process it left)."""
     base = str(root(paths)) + os.sep
-    found = []
-    for d in Path("/proc").glob("[0-9]*"):
-        try:
-            argv = (d / "cmdline").read_bytes().split(b"\0")
-        except OSError:
-            continue
-        exe = argv[0].decode(errors="replace") if argv else ""
-        if exe.startswith(base) and Path(exe).name == app_binary(Path(exe).parent).name and \
-                not any(a.startswith(b"--type=") for a in argv):  # Chromium's helpers carry --type=
-            found.append(int(d.name))
-    return found
+    return [p.pid for p in processes.running()
+            if p.argv[0].startswith(base) and Path(p.argv[0]).name == app_binary(Path(p.argv[0]).parent).name
+            and not any(a.startswith("--type=") for a in p.argv)]  # Chromium's helpers carry --type=
 
 
 def open_app(paths: Paths, session: str = "", timeout: float = 120) -> str:
@@ -557,6 +569,13 @@ def open_app(paths: Paths, session: str = "", timeout: float = 120) -> str:
     if proc is None:
         return "none"
     how = wait_ready(paths, since, timeout, proc)
+    if platform_info.system() == "windows":  # on Linux the launcher does this
+        mark = failed_marker(paths)
+        if how == "failed":
+            mark.parent.mkdir(parents=True, exist_ok=True)
+            mark.write_text(f"{proc.returncode} {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\n")
+        elif how != "slow":
+            mark.unlink(missing_ok=True)
     if how == "ready" and session:
         launch(paths, f"hermes://open/{session}")
     elif how == "handed" and session:
@@ -579,20 +598,9 @@ def say_open_result(how: str) -> bool:
 
 
 # ------------------------------------------------------------------------------ build (technical users, CI)
-def build(paths: Paths, st: dict[str, Any], output: Path | None = None, source: Path | None = None) -> Path:
-    """Build the app from the pinned Hermes (needs a C toolchain: make, g++) and package it with its
-    license files. With `source` (a rurbot checkout), also write the source bundle that must be
-    published next to the app."""
-    for tool in ("make", "g++"):
-        if shutil.which(tool) is None:
-            raise RurbotError(f"building the desktop app needs {tool} (Debian/Ubuntu: sudo apt install build-essential)")
+def _build_here(paths: Paths) -> Path:
+    """The app for this computer, built by Hermes' own command. Returns the unpacked folder."""
     from . import desktop_brand
-    step("building the desktop app from rurbot's pinned Hermes (a few minutes)")
-    res = desktop_brand.apply(paths.hermes_agent / "apps" / "desktop")
-    say(f"  rurbot look applied: {res['assets']} pictures, {res['edits']} interface edits, "
-        f"{res['words']} words of interface text")
-    for m in res["missing"]:  # type: ignore[union-attr]
-        warn(f"  not rebranded (this Hermes version changed it): {m}")
     theirs = _apps_dir() / "com.nousresearch.hermes.desktop"  # Hermes' build adds itself to the menu
     had = theirs.read_bytes() if theirs.is_file() else None
     try:
@@ -607,11 +615,41 @@ def build(paths: Paths, st: dict[str, Any], output: Path | None = None, source: 
     unpacked = next((p for p in rel.glob("*-unpacked") if p.is_dir()), None) if rel.exists() else None
     if unpacked is None:
         raise RurbotError(f"the build finished but no unpacked app was found in {rel}")
+    return unpacked
+
+
+def build(paths: Paths, st: dict[str, Any], output: Path | None = None, source: Path | None = None,
+          target: str | None = None) -> Path:
+    """Build the app from the pinned Hermes (needs a C toolchain: make, g++) and package it with its
+    license files. With `source` (a rurbot checkout), also write the source bundle that must be
+    published next to the app. `target` "windows-x86_64" cross-builds the Windows app (see desktop_windows)."""
+    from . import desktop_windows
+    if target not in (None, desktop_windows.TARGET):
+        raise RurbotError(f"can't build the desktop app for {target}; only {desktop_windows.TARGET} is cross-built")
+    for tool in ("make", "g++"):
+        if shutil.which(tool) is None:
+            raise RurbotError(f"building the desktop app needs {tool} (Debian/Ubuntu: sudo apt install build-essential)")
+    from . import desktop_brand
+    step("building the desktop app from rurbot's pinned Hermes (a few minutes)")
+    res = desktop_brand.apply(paths.hermes_agent / "apps" / "desktop")
+    say(f"  rurbot look applied: {res['assets']} pictures, {res['edits']} interface edits, "
+        f"{res['words']} words of interface text")
+    for m in res["missing"]:  # type: ignore[union-attr]
+        warn(f"  not rebranded (this Hermes version changed it): {m}")
+    if target:
+        try:
+            unpacked = desktop_windows.pack(paths)
+        finally:
+            desktop_brand.restore(paths.hermes_agent)
+    else:
+        unpacked = _build_here(paths)
     commit = st["hermes"]["commit"]
     from . import desktop_notices
     listed = desktop_notices.write_license_folder(paths.hermes_agent, unpacked, commit)
     say(f"  licenses added: rurbot, Hermes, {listed} third-party packages")
-    out = output or (paths.home / "cache" / artifact_name(commit))
+    if target:
+        say(f"  checked: {desktop_windows.check_app(unpacked)} program files, all Windows x64")
+    out = output or (paths.home / "cache" / artifact_name(commit, target))
     out.parent.mkdir(parents=True, exist_ok=True)
     with tarfile.open(out, "w:gz") as tf:
         tf.add(unpacked, arcname=f"rurbot-desktop-{commit[:12]}")

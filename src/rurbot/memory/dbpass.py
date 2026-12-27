@@ -16,6 +16,7 @@ import secrets
 import subprocess
 from pathlib import Path
 
+from .. import windows
 from ..paths import Paths
 from ..proc import RurbotError
 
@@ -75,26 +76,26 @@ def settle(paths: Paths) -> None:
     # the password goes in through the environment, never a command line other programs can see
     code = (f"import os, pg0\ni = pg0.info({name!r})\n"
             f"i = i if i.running else pg0.Pg0(name={name!r}, username='hindsight', password=os.environ['PGPASSWORD'], "
-            f"database='hindsight', data_dir={paths.hs_pgdata.as_posix()!r}).start()\nprint(i.port)")
+            f"database='hindsight', data_dir={windows.plain(paths.hs_pgdata).as_posix()!r}).start()\nprint(i.port)")
     why = ""
     try:
         for pw in tries:
             env = {**os.environ, "PGPASSWORD": pw}
-            cp = subprocess.run([py, "-c", code], env=env, capture_output=True, text=True, timeout=180)
+            cp = subprocess.run([py, "-c", code], env=env, capture_output=True, text=True, errors="replace", timeout=180)
             port = (cp.stdout.strip().splitlines() or [""])[-1]
             if cp.returncode or not port.isdigit():
                 why = cp.stderr[-300:]
                 continue
             sql = [pg_bin("psql"), "-q", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1", "-p", port, "-U", "hindsight",
                    "-d", "hindsight", "-At"]
-            cp = subprocess.run(sql, env=env, input="select 1", capture_output=True, text=True, timeout=60)
+            cp = subprocess.run(sql, env=env, input="select 1", capture_output=True, text=True, errors="replace", timeout=60)
             if cp.returncode:
                 why = cp.stderr[-300:]
                 continue
             if pw == SHARED:
                 pw = _read(new_f) or secrets.token_hex(24)
                 _write(new_f, pw)
-                cp = subprocess.run([*sql, "--single-transaction"], env=env, capture_output=True, text=True, timeout=60,
+                cp = subprocess.run([*sql, "--single-transaction"], env=env, capture_output=True, text=True, errors="replace", timeout=60,
                                     input=f"alter role hindsight password '{pw}'; alter role postgres password '{pw}';")
                 if cp.returncode:
                     raise RurbotError("the memory database didn't accept its new password: " + cp.stderr[-200:])

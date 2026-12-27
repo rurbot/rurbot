@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime
 import importlib.util
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -18,8 +19,13 @@ from .proc import RurbotError
 MIN_KERNEL = "6.2"
 
 
+LOCKS_HERE = os.name != "nt"  # the lock is a part of Linux; nothing on Windows does the same yet
+NO_LOCK = ("there is no file lock on Windows yet: the assistant can reach everything your account can. It asks before "
+           "sensitive actions, but that check can be wrong")
+
+
 def on(st: dict[str, Any]) -> bool:
-    return (st.get("access") or {}).get("sandbox", "on") != "off"
+    return LOCKS_HERE and (st.get("access") or {}).get("sandbox", "on") != "off"
 
 
 def box():
@@ -37,6 +43,8 @@ def workspace(st: dict[str, Any]) -> Path:
 
 def settings(st: dict[str, Any]) -> dict[str, Any]:
     """Hermes settings that send its command, code and file tools through the lock."""
+    if not LOCKS_HERE:
+        return {"terminal.backend": "local", "terminal.cwd": workspace(st).as_posix()}
     if not on(st):
         return {"terminal.backend": "local"}
     # Hermes keeps the browser off beside a sandbox it doesn't know; the plugin starts it through the same lock
@@ -87,6 +95,8 @@ def check_folder(paths: Paths, raw: str) -> Path:
 
 
 def share(paths: Paths, st: dict[str, Any], raw: str, read_only: bool, days: int | None) -> str:
+    if not LOCKS_HERE:
+        raise RurbotError("there is nothing to share on Windows: the assistant can already use every folder you can")
     p = check_folder(paths, raw)
     if days is not None and not 1 <= days <= 3650:
         raise RurbotError("--days must be between 1 and 3650")
@@ -114,6 +124,8 @@ def remove(st: dict[str, Any], raw: str) -> str:
 
 def works(paths: Paths, st: dict[str, Any]) -> tuple[bool, str]:
     """Ask Hermes itself to run a command, and see that it can use its own folder and can't read rurbot's keys."""
+    if not LOCKS_HERE:
+        return False, NO_LOCK
     if not on(st):
         return False, "switched off by you: the assistant can reach everything your account can"
     code = ("import json, os\nfrom hermes_cli import plugins\nplugins._ensure_plugins_discovered()\n"

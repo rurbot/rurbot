@@ -20,6 +20,7 @@ import tomllib
 from pathlib import Path
 
 LOCK = Path(__file__).with_name("lock.py")
+HIDDEN = {"creationflags": 0x08000000} if os.name == "nt" else {}  # no black window for a program we start on Windows
 SYSTEM = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/opt", "/snap", "/nix", "/proc", "/sys",
           "/run/systemd/resolve", "/run/resolvconf", "/var/lib/dpkg", "/var/lib/rpm", "/var/lib/pacman", "/var/lib/snapd")
 DEVICES = ("/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty", "/dev/ptmx",
@@ -220,8 +221,8 @@ def run_tool(args: dict | None = None, **_kw) -> str:
         return json.dumps({"error": f"Not allowed: {why}."})
     home = rurbot_home()
     try:
-        cp = subprocess.run([str(home / "bin" / "rurbot"), *words], capture_output=True, text=True, timeout=1900,
-                            stdin=subprocess.DEVNULL, env={**os.environ, "RURBOT_HOME": str(home), "NO_COLOR": "1"})
+        cp = subprocess.run([str(home / "bin" / "rurbot"), *words], capture_output=True, text=True, encoding="utf-8",
+                            errors="replace", timeout=1900, stdin=subprocess.DEVNULL, **HIDDEN, env={**os.environ, "RURBOT_HOME": str(home), "NO_COLOR": "1"})
     except (OSError, subprocess.SubprocessError) as exc:
         return json.dumps({"error": f"rurbot couldn't run ({exc})"})
     return json.dumps({"exit_code": cp.returncode, "output": (cp.stdout or "")[-12000:],

@@ -7,6 +7,8 @@ import time
 import xml.dom.minidom
 from pathlib import Path
 
+import pytest
+
 from rurbot import runner, service
 from rurbot.paths import Paths
 
@@ -16,6 +18,7 @@ SPEC = service.ServiceSpec(name="memory", command=["/opt/hs/bin/hindsight-api", 
 JOB = service.JobSpec(name="nightly", command=["/home/u/.local/bin/rurbot", "nightly"], hour=3, minute=30)
 
 
+@pytest.mark.linux
 def test_systemd_unit_has_no_secrets_and_runs_runner():
     unit = service.render_systemd_service(SPEC)
     assert "rurbot.runner" in unit and "--env-file /home/u/.rurbot/hindsight/hindsight.env" in unit

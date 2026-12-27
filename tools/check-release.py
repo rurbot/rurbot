@@ -21,7 +21,7 @@ from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parent.parent
 BUNDLE = "src/rurbot/data/bundle.toml"
-DESKTOP_PLATFORMS = ["linux-x86_64"]  # where README promises the desktop app
+DESKTOP_PLATFORMS = ["linux-x86_64", "windows-x86_64"]  # where README promises the desktop app
 NOT_SCANNED = ("tests/", "tools/")    # they use the placeholders as examples
 # the fail-closed address used while no repository is set; not a leftover
 ALLOWED = ("git+https://example.invalid/rurbot.git@", '"example.invalid" in src', "set-repository.py OWNER/REPO",
@@ -215,7 +215,7 @@ def check_online(root: Path, bundle: dict) -> list[str]:
     urls = [url for url, _ in pinned_desktop(bundle).values() if url]
     repo = first(INSTALLERS["src/rurbot/release.py"], read(root, "src/rurbot/release.py"))
     if repo:
-        urls.append(f"https://raw.githubusercontent.com/{repo}/stable/install/install.sh")
+        urls += [f"https://raw.githubusercontent.com/{repo}/stable/install/install.{end}" for end in ("sh", "ps1")]
     return [f"can't be downloaded: {url}" for url in urls if not exists(url)]
 
 

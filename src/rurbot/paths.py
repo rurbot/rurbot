@@ -48,9 +48,10 @@ class Paths:
     @property
     def hermes_bin(self) -> Path:
         # Hermes' own launcher inside its checkout (the ~/.local/bin shim only execs this)
-        if os.name == "nt":
-            return self.hermes_agent / ".hermes" / "bin" / "hermes.cmd"
-        return self.hermes_agent / ".hermes" / "bin" / "hermes"
+        d = self.hermes_agent / ".hermes" / "bin"
+        if os.name == "nt":  # a .exe, or a .cmd when Hermes couldn't make one
+            return d / ("hermes.cmd" if (d / "hermes.cmd").exists() and not (d / "hermes.exe").exists() else "hermes.exe")
+        return d / "hermes"
 
     # hindsight
     @property

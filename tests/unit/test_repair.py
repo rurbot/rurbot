@@ -4,6 +4,7 @@
 the page's own token and origin, and keys never reach a command line."""
 import http.client
 import json
+import os
 import threading
 from pathlib import Path
 from http.server import ThreadingHTTPServer
@@ -122,7 +123,7 @@ def test_close_stops_the_session(srv):
     cookie = login(srv)
     req(srv, "POST", "/api/close", {"Cookie": cookie, "Origin": f"http://127.0.0.1:{srv.port}",
                                     "X-Rurbot-Token": srv.csrf}, {})
-    assert srv.stop.is_set()
+    assert srv.stop.wait(5)  # it answers first
 
 
 @pytest.mark.parametrize("terminal", [False, True])
@@ -150,8 +151,15 @@ def test_the_opening_link_never_goes_into_a_log(tmp_path, monkeypatch, capsys, t
     end = time.monotonic() + 10
     while not f.exists() and time.monotonic() < end:
         time.sleep(0.02)
-    link = f.read_text().strip()
-    assert re.fullmatch(r"http://127\.0\.0\.1:\d+/\?c=\S+&s=ai", link) and f.stat().st_mode & 0o777 == 0o600
+    while True:
+        try:
+            link = f.read_text().strip()
+            break
+        except PermissionError:  # Windows is still giving the file its name
+            assert time.monotonic() < end
+            time.sleep(0.02)
+    assert re.fullmatch(r"http://127\.0\.0\.1:\d+/\?c=\S+&s=ai", link)
+    assert os.name == "nt" or f.stat().st_mode & 0o777 == 0o600
     made[0].stop.set()
     t.join(15)
     out = capsys.readouterr()
@@ -162,6 +170,7 @@ def test_the_opening_link_never_goes_into_a_log(tmp_path, monkeypatch, capsys, t
     assert not any("?c=" in x.read_text(errors="ignore") for x in p.home.rglob("*") if x.is_file())
 
 
+@pytest.mark.linux  # elsewhere it would really open one
 def test_a_missing_browser_does_not_put_the_link_in_a_log(tmp_path):
     """The desktop's opener prints the address it couldn't open; Repair's output is a log file."""
     import subprocess

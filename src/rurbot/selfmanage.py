@@ -25,7 +25,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from . import bundle as bundle_mod, datarepo, hermes, runner, state as state_mod
+from . import bundle as bundle_mod, datarepo, hermes, processes, runner, state as state_mod, windows
+from .files import wait_for
 from .memory import server
 from .paths import Paths
 from .proc import RurbotError, ok, say, warn
@@ -104,13 +105,7 @@ class _FileLock:
 
     def __enter__(self):
         self.f = self.path.open("a+")
-        try:
-            import fcntl
-            fcntl.flock(self.f, fcntl.LOCK_EX)
-        except ImportError:  # Windows
-            import msvcrt
-            self.f.seek(0)
-            msvcrt.locking(self.f.fileno(), msvcrt.LK_LOCK, 1)
+        wait_for(self.f)
         return self
 
     def __exit__(self, *exc):
@@ -866,7 +861,7 @@ def pack_add(paths: Paths, names: list[str], background: bool = False) -> str:
         return "already installed: " + ", ".join(names)
     if background:
         busy = _status_notes(paths).get("packs_installing") or {}
-        if busy.get("pid") and _alive(int(busy["pid"])):
+        if busy.get("pid") and processes.alive(int(busy["pid"])):
             return (f"{', '.join(busy.get('names', []))} is still installing in the background; "
                     "add more packs when it's done (`rurbot self status` shows it)")
         log = paths.logs / f"packs-{_new_id()}.log"
@@ -874,7 +869,7 @@ def pack_add(paths: Paths, names: list[str], background: bool = False) -> str:
         cmd = [sys.executable, "-m", "rurbot", "self", "pack", "add", *todo]
         with log.open("ab") as out:
             child = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                     start_new_session=True, env=dict(os.environ))
+                                     env=dict(os.environ), **processes.detached())
         _status_note(paths, "packs_installing", {"names": todo, "log": str(log), "pid": child.pid,
                                                  "started": datetime.now(timezone.utc).isoformat()})
         return (f"installing {', '.join(todo)} in the background (a few minutes); "
@@ -1110,7 +1105,7 @@ def status(paths: Paths) -> dict[str, Any]:
     note_f = paths.home / "state" / "self-status.json"
     notes = json.loads(note_f.read_text()) if note_f.exists() else {}
     busy = notes.get("packs_installing") or {}
-    if busy.get("pid") and not _alive(int(busy["pid"])):
+    if busy.get("pid") and not processes.alive(int(busy["pid"])):
         # the background install ended without saying how (killed, computer off): it didn't finish
         notes.pop("packs_installing")
         notes["packs_last"] = {"names": busy.get("names", []), "ok": False, "installed": [],
@@ -1135,19 +1130,6 @@ def status(paths: Paths) -> dict[str, Any]:
         "recent_changes": [{"id": e["id"], "summary": e["summary"]} for e in hist],
         **notes,
     }
-
-
-def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    try:  # an exited child not yet collected still answers kill(0)
-        return Path(f"/proc/{pid}/stat").read_text().split(") ", 1)[1][:1] != "Z"
-    except (OSError, IndexError):
-        return True
 
 
 def _projects(paths: Paths) -> list[dict[str, str]]:
@@ -1209,7 +1191,11 @@ def _write_shim(paths: Paths) -> None:
     """`rurbot` on the agent's PATH (rurbot's bin dir comes first there), whatever started Hermes."""
     paths.bin.mkdir(parents=True, exist_ok=True)
     if os.name == "nt":
-        (paths.bin / "rurbot.cmd").write_text(f'@"{sys.executable}" -m rurbot %*\r\n')
+        # a real program, so it is found from every shell: the small starter uv made for this rurbot
+        starter, shim = Path(sys.executable).with_name("rurbot.exe"), paths.tool("rurbot")
+        if not starter.exists() or (shim.exists() and shim.read_bytes() == starter.read_bytes()):
+            return
+        shutil.copy2(starter, windows.set_aside(shim))
         return
     shim = paths.bin / "rurbot"
     shim.write_text(f"#!/bin/sh\nexec '{sys.executable}' -m rurbot \"$@\"\n")

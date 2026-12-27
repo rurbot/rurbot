@@ -126,7 +126,7 @@
     <p class="hint">For a new computer, or to go back to your last backup. What is here now is moved aside,
       not deleted.</p>
     <label for="where">Where the backup is</label>
-    <input id="where" placeholder="/media/you/USB/rurbot-backup" autocomplete="off">
+    <input id="where" placeholder="{{PLACE}}" autocomplete="off">
     <label for="bkey">Backup recovery key</label>
     <input id="bkey" type="password" autocomplete="off">
     <p class="hint">It is in the file “rurbot-backup-recovery-key.txt” you saved when backups were set up.</p>
@@ -151,6 +151,8 @@
     <button id="openapp">Open the app</button>
     <button id="close" class="quiet">Close Repair</button>
   </div>
+  <p id="opennote" class="note" role="status" hidden>The app is open. If you don’t see it, it is behind this window:
+    choose its icon in the bar at the edge of the screen.</p>
 </main>
 <script>
 "use strict";
@@ -312,7 +314,7 @@ $("restorebtn").addEventListener("click", () => {
 });
 $("openapp").addEventListener("click", async () => {
   let problem = "";
-  showError(""); busy("The app is opening");
+  showError(""); $("opennote").hidden = true; busy("The app is opening");
   $("openapp").textContent = "Opening… (the first time, your assistant prepares its hello: up to a minute)";
   try { const r = await api("/api/open-app", {});
         if (!r.opened) problem = r.how === "slow" ? "The app is taking long to start. It may still appear."
@@ -323,6 +325,7 @@ $("openapp").addEventListener("click", async () => {
   $("openapp").textContent = "Open the app"; busy("");
   await load();
   if (problem) showError(problem);  // load() clears the message box
+  else $("opennote").hidden = false;
 });
 $("close").addEventListener("click", async () => {
   try { await api("/api/close", {}); } catch (e) { /* already closed */ }

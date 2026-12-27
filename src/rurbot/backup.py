@@ -15,18 +15,21 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import shutil
 import sqlite3
 import subprocess
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import Any
 
+from . import redact, windows
 from .paths import Paths
 from .proc import RurbotError, ok, run, warn
 
+WINDOWS = os.name == "nt"
 ABOUT = "about-this-backup.json"
 DUMP = "memory.pgdump"
 CHATS = "hermes-state.db"
@@ -37,8 +40,12 @@ SKIP = ["bin", "cache", "logs", "run", "restore", "snapshots", "state/backup", "
         "kept", "hermes/hermes-agent", "hermes/tools", "hermes/installs", "hermes/cache", "hermes/logs",
         "hermes/telemetry", "hermes/plugins", "hermes/state.db", "hermes/state.db-wal", "hermes/state.db-shm",
         "hermes/runtime", "hermes/audio_cache", "hermes/image_cache",
-        "hindsight/venv", "hindsight/models", "hindsight/pgdata", "hindsight/logs", "packs/*/venv"]
-SKIP_ANYWHERE = ["*.lock"]  # lock files belong to running programs; a copied one can look like an unfinished update
+        "hindsight/venv", "hindsight/models", "hindsight/pgdata", "hindsight/logs", "packs/*/venv", "packs/*/*.log",
+        "packs/*/models", "packs/*/langs", "packs/*/npm", "desktop",
+        "desktop-data/*Cache*", "desktop-data/Partitions/*/*Cache*", "desktop-data/Network",
+        "desktop-data/Partitions/*/Network", "desktop-data/lockfile"]
+# lock files belong to running programs; a copied one can look like an unfinished update
+SKIP_ANYWHERE = ["*.lock", "LOCK"]
 
 
 # ------------------------------------------------------------------------------ key and location
@@ -180,10 +187,10 @@ def staging(paths: Paths) -> Path:
 
 
 def pg_bin(tool: str) -> str:
-    found = sorted(Path.home().glob(f".pg0/installation/*/bin/{tool}"))
+    found = sorted(Path.home().glob(f".pg0/installation/*/bin/{tool}{'.exe' if os.name == 'nt' else ''}"))
     if not found:
         raise RurbotError(f"Postgres' {tool} was not found (it comes with the memory engine)")
-    return str(found[-1])
+    return str(windows.plain(found[-1]))
 
 
 def pg_env(paths: Paths) -> dict[str, str]:
@@ -194,7 +201,7 @@ def pg_env(paths: Paths) -> dict[str, str]:
 def _pg_url(paths: Paths) -> str:
     from .memory import server
     code = f"import pg0; i = pg0.info({server.pg0_instance(paths)!r}); print(i.port if i.running else '')"
-    port = subprocess.run([str(server.venv_python(paths)), "-c", code], capture_output=True, text=True).stdout.strip()
+    port = subprocess.run([str(server.venv_python(paths)), "-c", code], capture_output=True, text=True, errors="replace").stdout.strip()
     if not port:
         raise RurbotError("the memory database is not running")
     return f"postgresql://hindsight@127.0.0.1:{port}/hindsight"
@@ -202,8 +209,8 @@ def _pg_url(paths: Paths) -> str:
 
 def dump_memory(paths: Paths, st: dict[str, Any], dest: Path) -> None:
     """Postgres' own consistent copy of the memory database, taken while it is in use."""
-    subprocess.run([pg_bin("pg_dump"), "-Fc", "-d", _pg_url(paths), "-f", str(dest)], env=pg_env(paths), check=True,
-                   capture_output=True, text=True)
+    subprocess.run([pg_bin("pg_dump"), "-Fc", "-d", _pg_url(paths), "-f", str(windows.plain(dest))], env=pg_env(paths), check=True,
+                   capture_output=True, text=True, errors="replace")
     os.chmod(dest, 0o600)
 
 
@@ -312,19 +319,33 @@ def _run_backup(paths: Paths, st: dict[str, Any], why: str) -> str:
         for what, name, wanted in expected:
             if wanted and not (d / name).is_file() and not any(p.startswith(f"{what} not copied") for p in problems):
                 problems.append(f"{what} not copied (the copy is missing)")
-        about = {"format": FORMAT, "created": now, "why": why, "rurbot": __version__,
-                 "hindsight": st["hindsight"].get("version", ""), "hermes_commit": st["hermes"].get("commit", ""),
-                 "home": str(paths.home), "problems": problems, "counts": have}
-        (d / ABOUT).write_text(json.dumps(about, indent=2))
-        kind = "partial" if problems else "complete"
-        args = ["backup", "--json", "--tag", "rurbot", "--tag", kind, "--tag", why]
-        for s in SKIP:
-            args += ["--exclude", str(paths.home / s)]
-        for s in SKIP_ANYWHERE:
-            args += ["--exclude", s]
-        cp = _restic(paths, st, *args, str(paths.home))
-        snap = next((j.get("snapshot_id", "") for j in map(_json, cp.stdout.splitlines())
-                     if j.get("message_type") == "summary"), "")
+        skip = [str(paths.home / s) for s in SKIP] + SKIP_ANYWHERE
+        for again in (True, False):
+            about = {"format": FORMAT, "created": now, "why": why, "rurbot": __version__,
+                     "hindsight": st["hindsight"].get("version", ""), "hermes_commit": st["hermes"].get("commit", ""),
+                     "home": str(paths.home), "problems": problems, "counts": have}
+            (d / ABOUT).write_text(json.dumps(about, indent=2))
+            kind = "partial" if problems else "complete"
+            args = ["backup", "--json", "--tag", "rurbot", "--tag", kind, "--tag", why]
+            for s in skip:
+                args += ["--exclude", s]
+            cp = _restic(paths, st, *args, str(paths.home), check=False)
+            snap = next((j.get("snapshot_id", "") for j in map(_json, cp.stdout.splitlines())
+                         if j.get("message_type") == "summary"), "")
+            if cp.returncode == 0:
+                break
+            said = f"{cp.stdout}\n{cp.stderr}"
+            unread = [j["item"] for j in map(_json, said.splitlines()) if j.get("message_type") == "error" and j.get("item")]
+            if cp.returncode != 3 or not again or not unread:
+                raise RurbotError(f"the backup tool failed ({cp.returncode}): {redact.redact(said[-600:])}")
+            # some files couldn't be read (Windows keeps files in use to their program): that backup calls itself
+            # complete, so another one takes its place, which names what is missing
+            if snap:
+                _restic(paths, st, "forget", snap, check=False)
+            skip += [re.sub(r"[\[*?]", "?", f) for f in unread]  # restic takes them for patterns
+            problems.append("not copied (in use by another program, or not allowed to be read): "
+                            + ", ".join(Path(f).name for f in unread[:5])
+                            + (f" and {len(unread) - 5} more" if len(unread) > 5 else ""))
         if not snap:
             raise RurbotError("the backup tool didn't report a finished backup")
     except Exception as exc:
@@ -358,13 +379,18 @@ def first_backup(paths: Paths, st: dict[str, Any]) -> dict[str, Any]:
     return verify_latest(paths, st)
 
 
+def inside(path: PurePath) -> str:
+    """How restic names this path in a backup: C:\\Users is /C/Users."""
+    return "/" + path.as_posix().replace(":", "", 1).lstrip("/") if path.drive else path.as_posix()
+
+
 def verify_latest(paths: Paths, st: dict[str, Any]) -> dict[str, Any]:
     """Read back what the newest backup says about itself and let restic check the repository."""
     snaps = list_snapshots(paths, st)
     if not snaps:
         raise RurbotError("there is no backup to check yet")
     sid = snaps[-1]["short_id"]
-    cp = _restic(paths, st, "dump", sid, str(staging(paths) / ABOUT), check=False)
+    cp = _restic(paths, st, "dump", sid, inside(staging(paths) / ABOUT), check=False)
     if cp.returncode != 0:
         raise RurbotError(f"backup {sid} was made by an earlier rurbot; make a new one with `rurbot backup now`")
     about = json.loads(cp.stdout)
@@ -404,6 +430,15 @@ def extract(paths: Paths, st: dict[str, Any], target: Path, snapshot: str = "lat
                 which = ["latest", "--tag", "complete"]
             else:
                 warn("this backup location has no complete backup; using the newest partial one")
+        if WINDOWS:
+            # without the folders above rurbot's own: their rights would come along, and only administrators may set
+            # those, so the restore would fail
+            cp = run([str(paths.tool("restic")), "snapshots", "--json", *which], env=env, capture=True, timeout=600)
+            snap = max(json.loads(cp.stdout or "[]"), key=lambda s: s.get("time", ""), default=None)
+            if not snap:
+                raise RurbotError(f"there is no backup {snapshot} at {repo}")
+            home = snap["paths"][0]
+            which = [f"{snap['id']}:{inside(PureWindowsPath(home) if home[1:2] == ':' else PurePosixPath(home))}"]
         run([str(paths.tool("restic")), "restore", *which, "--target", str(target)], env=env, capture=True,
             timeout=7200)
     except RurbotError as exc:

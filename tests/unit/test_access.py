@@ -45,6 +45,7 @@ def _run(plug, home, command):
     return subprocess.run([*plug.box.prefix(home.home), "sh", "-c", command], capture_output=True, text=True, timeout=30)
 
 
+@pytest.mark.linux
 def test_a_shared_folder_opens_and_closes_from_one_command_to_the_next(home, plug, tmp_path):
     docs = tmp_path / "Documents"
     read = f"cat {docs}/a.txt"
@@ -59,6 +60,7 @@ def test_a_shared_folder_opens_and_closes_from_one_command_to_the_next(home, plu
     assert (docs / "a.txt").read_text() == "new\n"
 
 
+@pytest.mark.linux
 def test_keys_and_rurbots_own_settings_are_never_reachable(home, plug, tmp_path):
     (home.home / "secrets").mkdir()
     (home.home / "secrets" / "restic.pass").write_text("PASS")
@@ -71,6 +73,7 @@ def test_keys_and_rurbots_own_settings_are_never_reachable(home, plug, tmp_path)
     assert _run(plug, home, 'echo ok > "$TMPDIR/t" && cat "$TMPDIR/t"').stdout == "ok\n"
 
 
+@pytest.mark.linux
 def test_a_shared_folder_swapped_for_a_link_is_not_followed(home, plug, tmp_path):
     docs = tmp_path / "Documents"
     sm.folder_share(home, str(docs / "taxes"), read_only=True)
@@ -84,6 +87,7 @@ def test_a_shared_folder_swapped_for_a_link_is_not_followed(home, plug, tmp_path
         sm.folder_share(home, str(docs / "taxes"), read_only=True)
 
 
+@pytest.mark.linux
 def test_a_share_ends_on_its_day(home, plug, tmp_path):
     sm.folder_share(home, str(tmp_path / "Pictures"), days=1)
     assert access.listing(state_mod.load(home.state_file))[0]["until"] == datetime.date.today().isoformat()
@@ -94,6 +98,7 @@ def test_a_share_ends_on_its_day(home, plug, tmp_path):
     assert plug.box.shared(home.home) == [] and access.listing(st) == []
 
 
+@pytest.mark.linux
 @pytest.mark.parametrize("folder", ["~", "~/..", "/", "~/.ssh", "~/.config/app", "~/.rurbot", "~/.rurbot/secrets", "/etc",
                                     "/var/lib", "~/nothing-here", "Documents", "", "~/Documents/../.ssh", "~/link"])
 def test_folders_that_cannot_be_shared(home, folder, tmp_path):
@@ -104,6 +109,7 @@ def test_folders_that_cannot_be_shared(home, folder, tmp_path):
     assert home.state_file.read_text() == before
 
 
+@pytest.mark.linux
 def test_an_undo_never_changes_access(home, tmp_path):
     sm.folder_share(home, str(tmp_path / "Pictures"))
     sm.folder_share(home, str(tmp_path / "Pictures"), read_only=True)
@@ -162,6 +168,7 @@ def test_the_tool_refuses_what_the_list_refuses_even_without_the_guard(plug, mon
 
 
 # ------------------------------------------------------------------------------ the other tools
+@pytest.mark.linux
 def test_the_browser_helper_asks_for_more_than_web_pages(plug):
     code = lambda c: plug.guard("browser_exec", {"code": c})  # noqa: E731
     assert code("new_tab('https://x.org')")["action"] == "block"  # not locked: off
@@ -173,6 +180,7 @@ def test_the_browser_helper_asks_for_more_than_web_pages(plug):
         assert code(bad)["action"] == "approve", bad
 
 
+@pytest.mark.linux
 def test_tools_that_act_later_or_outside_the_lock_ask(plug, tmp_path):
     for tool, args in (("skill_manage", {"action": "create", "name": "x"}), ("computer_use", {"action": "click"}),
                        ("cronjob_manage", {"action": "create", "prompt": "x"}),
@@ -184,6 +192,7 @@ def test_tools_that_act_later_or_outside_the_lock_ask(plug, tmp_path):
     assert plug.guard("web_search", {"query": "/etc is a folder"}) is None
 
 
+@pytest.mark.linux
 def test_rurbot_in_the_terminal_points_to_the_tool(plug):
     r = plug.guard("terminal", {"command": "rurbot self status"})
     assert r["action"] == "block" and "rurbot tool" in r["message"]
@@ -191,6 +200,7 @@ def test_rurbot_in_the_terminal_points_to_the_tool(plug):
 
 
 # ------------------------------------------------------------------------------ the coding helper
+@pytest.mark.linux
 def test_the_coding_helper_gets_one_key_and_only_shared_folders(home, tmp_path, monkeypatch):
     from rurbot import runner
     from rurbot.packs import coding
@@ -218,6 +228,7 @@ def test_the_coding_helper_asks(plug):
     assert r["action"] == "approve" and "key" in r["message"]
 
 
+@pytest.mark.linux
 def test_the_coding_helper_is_stopped_at_the_monthly_limit(home, tmp_path):
     from rurbot.packs import coding
     st = state_mod.load(home.state_file)

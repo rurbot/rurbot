@@ -10,7 +10,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import __version__, runner
+from . import __version__, processes, runner, windows
 from . import state as state_mod
 from .paths import Paths
 from .proc import RurbotError, say
@@ -29,19 +29,16 @@ def _from_assistant() -> bool:
         return True
     try:
         marks = {str(Paths.default().hermes_agent), str(Paths.default().home / "desktop")}
-        pid = os.getppid()
+        programs = {p.pid: p for p in processes.running()}
+        p = programs.get(os.getppid())
         for _ in range(64):
-            if pid <= 1:
+            if p is None:
                 break
-            proc = Path(f"/proc/{pid}")
-            cmdline = (proc / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace")
-            if any(m in cmdline for m in marks):
+            if any(m in p.command for m in marks):
                 return True
-            ppid = next((ln.split()[1] for ln in (proc / "status").read_text().splitlines()
-                         if ln.startswith("PPid:")), "0")
-            pid = int(ppid)
-    except (OSError, ValueError):
-        pass  # no /proc (macOS, Windows): the environment check above is all there is
+            p = programs.get(p.parent)
+    except Exception:  # noqa: BLE001  (then the environment check above is all there is)
+        pass
     return False
 
 
@@ -171,11 +168,18 @@ def cmd_app(a) -> int:
     paths = Paths.default()
     st = _st(paths)
     if a.action == "build":
-        desktop.build(paths, st, Path(a.output) if a.output else None, Path(a.source) if a.source else None)
+        desktop.build(paths, st, Path(a.output) if a.output else None, Path(a.source) if a.source else None,
+                      a.target)
         return 0
     if a.action == "fix-sandbox":
         return 0 if desktop.fix_sandbox(paths, st) else 1
     from .memory import server
+    if windows.from_menu():  # nobody sees messages: the app comes first, and Repair when it doesn't open
+        if desktop.open_app(paths) not in ("ready", "handed", "slow"):
+            desktop.start_repair(paths)
+            return 1
+        server.ensure_running(paths, st)
+        return 0
     server.ensure_running(paths, st)
     how = desktop.open_app(paths)
     if how == "none":
@@ -649,6 +653,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("action", nargs="?", choices=["open", "build", "fix-sandbox"], default="open")
     ap.add_argument("--output", help="with build: where to write the packaged app")
     ap.add_argument("--source", help="with build: a rurbot checkout; also write the source bundle to publish with the app")
+    ap.add_argument("--target", choices=["windows-x86_64"], help="with build: cross-build for another system")
     ap.set_defaults(fn=cmd_app)
 
     c = sp.add_parser("chat", help="talk to rurbot (default)")
@@ -771,6 +776,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if argv is None:
+        windows.start()
     argv = list(sys.argv[1:] if argv is None else argv)
     os.environ.update(runner.NO_USAGE_REPORTS)
     parser = build_parser()
@@ -789,7 +796,11 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         return int(a.fn(a) or 0)
-    except RurbotError as exc:
+    except (RurbotError, PermissionError) as exc:
+        if isinstance(exc, PermissionError):
+            if getattr(exc, "winerror", None) != 32:
+                raise
+            exc = RurbotError(f"another program is using {exc.filename}. Close it, or restart the computer, and try again")
         from .proc import event, json_mode
         if json_mode():
             event("error", message=str(exc))

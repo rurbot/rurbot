@@ -18,7 +18,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from . import processes
 from . import state as state_mod
+from .files import replace_file
 from .paths import Paths
 from .proc import RurbotError, ok, step, warn
 
@@ -122,7 +124,7 @@ def job(paths: Paths) -> dict[str, Any]:
         return {}
     if j.get("state") == "running" and "pid" not in j and _age(j) < 30:
         pass  # just started; the wrapper's process id is being recorded
-    elif j.get("state") == "running" and not _alive(j.get("pid", 0)):
+    elif j.get("state") == "running" and not processes.alive(j.get("pid", 0)):
         j.update(state="failed", message="it stopped without finishing")
     log = _job_log(paths)
     j["output"] = _clean(log.read_text(errors="replace")[-4000:]) if log.exists() else ""
@@ -140,22 +142,6 @@ def _clean(text: str) -> str:
     """Program output for a page: no terminal colour codes, no progress-event lines."""
     text = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", text)
     return "\n".join(line for line in text.splitlines() if not line.startswith('{"type"'))
-
-
-def _alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    stat = Path(f"/proc/{pid}/stat")  # a finished child we started is a zombie until reaped: not alive
-    try:
-        return stat.read_text().split(") ", 1)[1][0] != "Z"
-    except (OSError, IndexError):
-        return True
 
 
 def command(action: str, arg: str = "", extra: dict[str, str] | None = None) -> list[str]:
@@ -255,7 +241,7 @@ def start(paths: Paths, action: str, arg: str = "", where: str = "app", key: str
         env = {**os.environ, "RURBOT_HOME": str(paths.home), "NO_COLOR": "1"}
         # a small wrapper process runs the command and records how it ended, whoever started it
         p = subprocess.Popen([sys.executable, "-m", "rurbot", "panel", "_job", "--", *args], stdin=subprocess.PIPE,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, start_new_session=True)
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, **processes.detached())
         assert p.stdin is not None
         try:
             p.stdin.write((key.strip() + "\n").encode() if key else b"")
@@ -272,20 +258,21 @@ def _save_job(paths: Paths, j: dict[str, Any]) -> None:
     f.parent.mkdir(parents=True, exist_ok=True)
     tmp = f.with_suffix(".tmp")
     tmp.write_text(json.dumps(j))
-    tmp.replace(f)
+    replace_file(tmp, f)
 
 
 def repair_target(paths: Paths, action: str) -> str | None:
     """Only the child of this running Repair job may use the target shown on the page."""
     with _job_lock(paths):  # start() has recorded the wrapper PID
         j = job(paths)
-        if j.get("state") == "running" and j.get("action") == action and j.get("pid") == os.getppid():
+        if j.get("state") == "running" and j.get("action") == action and processes.started_by(j.get("pid", 0)):
             return j.get("target")
     return None
 
 
 def run_job(paths: Paths, args: list[str]) -> int:
     """The wrapper: run one rurbot command with its output in the job log, then record the outcome."""
+    from . import selfmanage  # noqa: F401  (_job_lock needs it; after an update the files are another version's)
     key = sys.stdin.read()
     with _job_log(paths).open("ab") as out:
         code = subprocess.run([sys.executable, "-m", "rurbot", *args], input=key.encode(), stdout=out,

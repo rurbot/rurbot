@@ -15,7 +15,7 @@ and described in [CHANGELOG.md](CHANGELOG.md) once users have had time to update
 
 ## Supported versions
 
-rurbot is in alpha (0.1.0a6) and tested on Linux only. Only the latest release on the `stable` branch gets fixes.
+rurbot is in alpha (0.1.0a7). It has had more testing on Linux than on Windows. Only the latest release on the `stable` branch gets fixes.
 
 ## What rurbot does and doesn't protect against
 
@@ -28,6 +28,9 @@ read Hermes' own browser and tool code, and Chromium may write to `/proc`, where
 pages. The lock needs Linux
 6.2 or newer on x86_64 or ARM64; without it commands don't run. No person outside the project has
 reviewed it.
+
+**Windows has no such lock.** There the assistant's commands, code and file tools run with all the rights of your
+account, as with the lock turned off on Linux. Only the approval guard below is left, and it is not a security boundary.
 
 It does **not** cover:
 - the network: internet, home network and services on this computer can be reached;
@@ -51,7 +54,7 @@ the same kind of lock, and refuses to version a git repository placed inside the
 **The approval guard** reads commands and tool calls, asks before sensitive ones and refuses some. It is there
 to catch mistakes and simple tricks. It is not a security boundary. A model talked into something by a hostile
 web page or file can still do it within what it can reach. It can edit the memory pages and add standing rules
-without a question, so such a change can carry over to later chats. With the lock off, anything running as you
+without a question, so such a change can carry over to later chats. With the lock off, or on Windows, anything running as you
 can in the end do what you can.
 
 - rurbot's own commands reach the assistant only through the `rurbot` tool, where each is free, asks, or is

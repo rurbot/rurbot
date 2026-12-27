@@ -172,6 +172,28 @@ def test_always_on_follows_a_new_ai_key(home, monkeypatch):
     assert "service-restart" in calls
 
 
+@pytest.mark.parametrize("app_open", [False, True])
+def test_always_on_takes_over_from_the_service_the_app_started(home, monkeypatch, app_open):
+    """Hermes starts only one background service per computer; a second one ends at once."""
+    from rurbot import desktop, restore
+    always_on, calls = _always_on(home, monkeypatch, linger_before=True)
+    monkeypatch.setattr(always_on.ServiceManager, "is_running", lambda self, name: False)
+    monkeypatch.setattr(desktop, "_running", lambda p: app_open)
+    monkeypatch.setattr(restore, "inside_background", lambda p: False)
+    monkeypatch.setattr(restore, "_stop_background", lambda p: calls.append("other-stopped"))
+    monkeypatch.setattr(restore, "_hermes_processes", lambda p: [(7, "python -m hermes_cli.main gateway run")])
+    monkeypatch.setattr(always_on, "WAIT", 0)
+    monkeypatch.setattr(hermes, "hermes", lambda *a, **k: type("R", (), {"stdout": "", "stderr": ""})())
+    st = state_mod.load(home.state_file)
+    always_on.install(home, st)
+    if app_open:  # it is in use: nothing is cut off, and the pack says what is left to do
+        assert "other-stopped" not in calls
+        good, said = always_on.verify(home, st)
+        assert good and "Restart rurbot" in said
+    else:
+        assert calls.index("other-stopped") < calls.index("service-install")
+
+
 def test_browser_check_explains_missing_system_libraries(home, monkeypatch, tmp_path):
     import subprocess
     from rurbot.packs import _common, browser
@@ -358,7 +380,8 @@ def test_an_update_gives_installed_packs_the_new_instructions(home):
     _common.write_skill(home, "sysadmin", "linux-admin", "old")
     packs.refresh_installed(home, st)
     base = home.home / "skills-packs"
-    assert "locked space" in (base / "sysadmin/linux-admin/SKILL.md").read_text()
+    from rurbot.packs import sysadmin
+    assert (base / "sysadmin/linux-admin/SKILL.md").read_text() == sysadmin.SKILLS["linux-admin"]
     assert not (base / "coding").exists()
 
 
@@ -577,3 +600,11 @@ def test_the_voice_check_listens_through_hermes(home, monkeypatch):
     assert not good and "HTTP 401" in detail
     said = {"text": "Hello, this is your assistant"}
     assert voice.verify(home, {})[0]
+
+
+def test_the_admin_skills_know_which_computer_they_run_on():
+    from rurbot.packs import sysadmin
+    linux, windows = sysadmin.skills(False), sysadmin.skills(True)
+    assert "You run on Linux" in linux["windows-admin"] and "locked space" in linux["linux-admin"]
+    assert "locked" not in str(windows) and "You run on Linux" not in str(windows)
+    assert "administrator" in windows["windows-admin"] and windows.keys() == linux.keys()

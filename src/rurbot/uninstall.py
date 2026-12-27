@@ -5,13 +5,13 @@
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 
-from . import schedule
+from . import processes, schedule
 from . import state as state_mod
+from .files import delete_folder
 from .paths import Paths
-from .proc import ok, say, warn
+from .proc import RurbotError, ok, say, step, warn
 from .service import ServiceManager
 
 
@@ -24,37 +24,20 @@ def stop_leftover_processes(paths: Paths) -> int:
     (session history) into the folders being removed."""
     import os
     import signal
-    import subprocess
     import time
-    roots = [str(paths.hermes_home), str(paths.home / "desktop"), str(paths.hindsight), str(paths.packs)]
-    cp = subprocess.run(["ps", "-axww", "-o", "pid=,command="], capture_output=True, text=True)
-    pids = []
-    for line in cp.stdout.splitlines():
-        pid_s, _, cmd = line.strip().partition(" ")
-        if pid_s.isdigit() and int(pid_s) != os.getpid() and any(r + "/" in cmd for r in roots):
-            pids.append(int(pid_s))
-    for sig in (signal.SIGTERM, signal.SIGKILL):
+    roots = [d.as_posix() + "/" for d in (paths.hermes_home, paths.home / "desktop", paths.hindsight, paths.packs)]
+    pids = [p.pid for p in processes.running()  # on Windows some programs write their folders with /, others with \\
+            if p.pid != os.getpid() and any(r in p.command.replace("\\", "/") for r in roots)]
+    for sig in (signal.SIGTERM, getattr(signal, "SIGKILL", signal.SIGTERM)):  # Windows ends a program at once
         for pid in pids:
             try:
                 os.kill(pid, sig)
-            except (ProcessLookupError, PermissionError):
+            except OSError:  # gone already
                 pass
         deadline = time.monotonic() + 10
-        while sig == signal.SIGTERM and time.monotonic() < deadline and any(_alive(p) for p in pids):
+        while sig == signal.SIGTERM and time.monotonic() < deadline and any(processes.alive(p) for p in pids):
             time.sleep(0.3)
     return len(pids)
-
-
-def _alive(pid: int) -> bool:
-    import os
-    try:
-        os.kill(pid, 0)
-    except (ProcessLookupError, PermissionError):
-        return False
-    try:  # a finished child that nobody waited for still answers kill(0)
-        return Path(f"/proc/{pid}/stat").read_text().split(") ", 1)[1][0] != "Z"
-    except (OSError, IndexError):
-        return True
 
 
 def run(paths: Paths, keep_data: bool = True) -> int:
@@ -85,6 +68,12 @@ def run(paths: Paths, keep_data: bool = True) -> int:
         except Exception as exc:  # never block uninstall
             warn(f"final export skipped: {exc}")
     mgr = ServiceManager(paths)
+    if paths.hindsight.exists():
+        from .memory import server
+        try:
+            server.stop(paths)  # with its database
+        except RurbotError:  # its program is gone; what still runs is ended below
+            pass
     for name in SERVICES:
         mgr.uninstall(name)
     schedule.remove(paths)
@@ -118,11 +107,14 @@ def run(paths: Paths, keep_data: bool = True) -> int:
                    paths.home / "state", paths.home / "rurbot.lock",
                    Path.home() / ".pg0" / "instances" / pg0_instance(paths), paths.home / "restore",
                    *paths.home.glob("before-restore-*"), *paths.home.glob("memory-database-kept-*")]
+    step("deleting the program files (there are many small ones: this can take several minutes)")
     for d in doomed:
         if d.is_dir():
-            shutil.rmtree(d, ignore_errors=True)
+            delete_folder(d)
         elif d.exists():
             d.unlink()
+    from .upgrade import delete_old_programs
+    delete_old_programs()
     icon = Path.home() / ".local" / "share" / "icons" / "hicolor" / "256x256" / "apps" / "rurbot.png"
     icon.unlink(missing_ok=True)
     if not keep_data and paths.home.exists() and not any(paths.home.iterdir()):

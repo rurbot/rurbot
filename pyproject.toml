@@ -1,6 +1,6 @@
 [project]
 name = "rurbot"
-version = "0.1.0a6"
+version = "0.1.0a7"
 description = "Long-term personal AI agent: a thin, swappable layer over Hermes Agent and Hindsight with an owned memory substrate"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -11,6 +11,7 @@ dependencies = [
   "PyYAML>=6.0",
   "tomli-w>=1.0",
   "git-filter-repo>=2.45",
+  "psutil>=7.0 ; sys_platform != 'linux'",
 ]
 
 [project.scripts]
@@ -24,10 +25,14 @@ build-backend = "hatchling.build"
 packages = ["src/rurbot"]
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = [
+    "psutil>=7.2.2",
+    "pytest>=8",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests/unit"]
+markers = ["linux: only on Linux (the file lock, systemd, menu entries, shell scripts, links)"]
 
 [tool.ruff]
 line-length = 130

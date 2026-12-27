@@ -8,12 +8,13 @@ Secrets never live here (keys stay in env files with 0600 permissions)."""
 from __future__ import annotations
 
 import copy
-import os
 import tomllib
 from pathlib import Path
 from typing import Any
 
 import tomli_w
+
+from .files import replace_file, wait_for
 
 DEFAULTS: dict[str, Any] = {
     "rurbot": {"version": "", "bundle": "", "installed_at": ""},
@@ -147,13 +148,7 @@ class _Lock:
         self.f = path.with_suffix(".lock").open("a+")
 
     def __enter__(self):
-        try:
-            import fcntl
-            fcntl.flock(self.f, fcntl.LOCK_EX)
-        except ImportError:  # Windows: msvcrt locks a byte range
-            import msvcrt
-            self.f.seek(0)
-            msvcrt.locking(self.f.fileno(), msvcrt.LK_LOCK, 1)
+        wait_for(self.f)
         return self
 
     def __exit__(self, *exc):
@@ -172,7 +167,7 @@ def save(path: Path, state: dict[str, Any]) -> None:
             merged = state
         tmp = path.with_suffix(".tmp")
         tmp.write_bytes(tomli_w.dumps(merged).encode())
-        os.replace(tmp, path)
+        replace_file(tmp, path)
     if merged is not state:
         _assign(state, merged)
     _remember(state)

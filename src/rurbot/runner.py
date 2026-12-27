@@ -11,7 +11,10 @@ import contextlib
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
+
+from .files import replace_file
 
 
 # The model library that memory and voice use (onnxruntime) reports usage to Microsoft unless told not to; others
@@ -78,22 +81,41 @@ def _write_env_file(path: Path, values: dict[str, str]) -> None:
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
-    os.replace(tmp, path)
+    replace_file(tmp, path)
     if os.name != "nt":
         os.chmod(path, 0o600)
 
 
+def _windows(cmd: list[str], env: dict[str, str], log_file: Path | None, pid_file: Path | None) -> int:
+    """Windows can't replace this program with the other one, so it stays and waits. With a pid file it also does what
+    systemd does on Linux: starts a service again when it fails."""
+    if pid_file:
+        pid_file.write_text(str(os.getpid()))
+    env = {**env, "PYTHONUTF8": "1"}  # else Python programs use the old code page, which lacks most letters
+    with open(log_file or os.devnull, "ab") as out:
+        while True:
+            code = subprocess.call(cmd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=out,
+                                   creationflags=subprocess.CREATE_NO_WINDOW)
+            if not code or not pid_file:
+                return code
+            time.sleep(5)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    env_file = log_file = None
+    env_file = log_file = pid_file = None
     while args and args[0] != "--":
         flag = args.pop(0)
         if flag == "--env-file":
             env_file = Path(args.pop(0))
         elif flag == "--log":
             log_file = Path(args.pop(0))
+        elif flag == "--path":
+            os.environ["PATH"] = os.pathsep.join([os.environ.get("PATH", ""), args.pop(0)])
+        elif flag == "--keep":
+            pid_file = Path(args.pop(0))
     if not args or args[0] != "--" or len(args) < 2:
-        print("usage: python -m rurbot.runner [--env-file F] [--log F] -- cmd ...", file=sys.stderr)
+        print("usage: python -m rurbot.runner [--env-file F] [--log F] [--path DIR] [--keep PIDFILE] -- cmd ...", file=sys.stderr)
         return 2
     cmd = args[1:]
     env = dict(os.environ)
@@ -101,11 +123,12 @@ def main(argv: list[str] | None = None) -> int:
         env.update(read_env_file(env_file))
     if log_file:
         log_file.parent.mkdir(parents=True, exist_ok=True)
+    if log_file and os.name != "nt":
         fd = os.open(log_file, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         os.dup2(fd, 1)
         os.dup2(fd, 2)
     if os.name == "nt":
-        return subprocess.call(cmd, env=env)
+        return _windows(cmd, env, log_file, pid_file)
     os.execvpe(cmd[0], cmd, env)
     return 127  # unreachable
 

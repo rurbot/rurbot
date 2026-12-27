@@ -3,6 +3,7 @@
 
 """The memory database's own password: every interruption must leave it openable."""
 
+import os
 import subprocess
 
 import pytest
@@ -61,7 +62,7 @@ def test_a_new_install_gets_a_random_password_that_stays(home, tmp_path):
     (home.hs_pgdata / "PG_VERSION").write_text("18")
     dbpass.remember(home)
     assert dbpass.settled(home) and dbpass.current(home) in url
-    assert (home.hs_pgdata / "rurbot.pass").stat().st_mode & 0o777 == 0o600
+    assert os.name == "nt" or (home.hs_pgdata / "rurbot.pass").stat().st_mode & 0o777 == 0o600
 
 
 def test_an_older_install_is_changed_without_showing_the_password(home, monkeypatch):

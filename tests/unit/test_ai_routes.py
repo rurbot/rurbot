@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import io
+import sys
 
 import pytest
 
@@ -476,6 +477,7 @@ def test_doctor_wants_a_real_answer(home):
     assert doctor.last_answer(home, st).day == 21
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows ends a program whose window is closed without asking it")
 def test_stopped_switch_puts_previous_setup_back(home, monkeypatch):
     import os
     import signal

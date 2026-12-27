@@ -7,9 +7,13 @@ may lead it to other files or make it run something."""
 import importlib.util
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+
+if sys.platform != "linux":
+    pytest.skip("the lock is a part of Linux", allow_module_level=True)
 
 from rurbot import access, datarepo, projects, selfmanage, skills, state as state_mod
 from rurbot.memory import wiki

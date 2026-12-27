@@ -14,15 +14,22 @@ import signal
 import subprocess
 import time
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from . import platform_info
+from . import platform_info, processes, windows
 from .paths import Paths
 from .proc import RurbotError, run
 
 LABEL_PREFIX = "ai.rurbot"
+
+
+def runner_start() -> list[str]:
+    if os.name != "nt":
+        return [sys.executable, "-m", "rurbot.runner"]
+    # the Python without a window: with the other one a black window would stay open for each background program
+    return [str(Path(sys.executable).with_name("pythonw.exe")), "-X", "utf8", "-m", "rurbot.runner"]
 
 
 @dataclass
@@ -33,13 +40,19 @@ class ServiceSpec:
     log_file: Path | None = None
     workdir: Path | None = None
     description: str = ""
+    path: Path | None = None  # a folder to look for programs' parts in, after all others
+    pid_file: Path | None = None   # Windows: Task Scheduler doesn't say which program it started, nor start it again
 
     def runner_argv(self) -> list[str]:
-        argv = [sys.executable, "-m", "rurbot.runner"]
+        argv = runner_start()
         if self.env_file:
             argv += ["--env-file", str(self.env_file)]
         if self.log_file:
             argv += ["--log", str(self.log_file)]
+        if self.path:
+            argv += ["--path", str(self.path)]
+        if self.pid_file:
+            argv += ["--keep", str(self.pid_file)]
         return argv + ["--", *self.command]
 
 
@@ -54,7 +67,7 @@ class JobSpec:
     extra: dict = field(default_factory=dict)
 
     def runner_argv(self) -> list[str]:
-        argv = [sys.executable, "-m", "rurbot.runner"]
+        argv = runner_start()
         if self.log_file:
             argv += ["--log", str(self.log_file)]
         return argv + ["--", *self.command]
@@ -103,6 +116,10 @@ def render_launchd_job(job: JobSpec) -> str:
                   f"<key>Minute</key><integer>{job.minute}</integer></dict>\n")
 
 
+def windows_user() -> str:
+    return "\\".join(filter(None, (os.environ.get("USERDOMAIN"), os.environ.get("USERNAME"))))
+
+
 def _task_xml(argv: list[str], trigger: str, description: str) -> str:
     exe, args = argv[0], subprocess.list2cmdline(argv[1:])
     return ('<?xml version="1.0" encoding="UTF-16"?>\n'
@@ -120,8 +137,9 @@ def _task_xml(argv: list[str], trigger: str, description: str) -> str:
 
 
 def render_task_service(spec: ServiceSpec) -> str:
-    return _task_xml(spec.runner_argv(), "<LogonTrigger><Enabled>true</Enabled></LogonTrigger>",
-                     f"rurbot {spec.name}")
+    # only an administrator may make a task that starts when anyone logs in, so it names this user
+    return _task_xml(spec.runner_argv(), f"<LogonTrigger><Enabled>true</Enabled><UserId>{escape(windows_user())}</UserId>"
+                     "</LogonTrigger>", f"rurbot {spec.name}")
 
 
 def render_task_job(job: JobSpec) -> str:
@@ -180,7 +198,8 @@ class ServiceManager:
         return f"{LABEL_PREFIX}.{name}{self.sfx}"
 
     def task(self, name: str) -> str:
-        return f"rurbot\\{name}{self.sfx}"
+        # tasks belong to the whole computer, so two people's rurbots need different names
+        return f"rurbot\\{os.environ.get('USERNAME', '')}-{name}{self.sfx}"
 
     # ---- pidfile fallback
     def _pidfile(self, name: str) -> Path:
@@ -194,9 +213,8 @@ class ServiceManager:
             pid = int(pf.read_text().strip())
         except ValueError:
             return None
-        if os.name == "nt":
-            cp = subprocess.run(["tasklist", "/FI", f"PID eq {pid}"], capture_output=True, text=True)
-            return pid if str(pid) in cp.stdout else None
+        if os.name == "nt":  # Windows soon gives a number out again
+            return pid if any(p.pid == pid and "rurbot.runner" in p.argv for p in processes.running()) else None
         try:
             os.waitpid(pid, os.WNOHANG)  # reap it if we started it in this process (no zombie "alive")
         except ChildProcessError:
@@ -221,6 +239,7 @@ class ServiceManager:
             plist.parent.mkdir(parents=True, exist_ok=True)
             plist.write_text(render_launchd_service(spec))
         elif b == "schtasks":
+            spec = replace(spec, pid_file=self._pidfile(spec.name), path=windows.runtime(self.paths))
             xml = self.paths.run / f"{spec.name}.task.xml"
             xml.write_text(render_task_service(spec), encoding="utf-16")
             run(["schtasks", "/Create", "/F", "/TN", self.task(spec.name), "/XML", str(xml)], quiet=True)
@@ -239,8 +258,12 @@ class ServiceManager:
             subprocess.run(["launchctl", "bootout", f"gui/{uid}", str(plist)], capture_output=True)
             run(["launchctl", "bootstrap", f"gui/{uid}", str(plist)], quiet=True)
         elif b == "schtasks":
-            subprocess.run(["schtasks", "/End", "/TN", self.task(name)], capture_output=True)
+            self.stop(name)
             run(["schtasks", "/Run", "/TN", self.task(name)], quiet=True)
+            for _ in range(60):  # until it has written down its process id
+                if self._pid_alive(name):
+                    break
+                time.sleep(0.25)
         else:
             if self._pid_alive(name):  # start means (re)start on every backend, so new config takes effect
                 self.stop(name)
@@ -249,11 +272,7 @@ class ServiceManager:
                 raise RurbotError(f"service {name} is not installed")
             argv = spec_file.read_text().split("\0")
             kw: dict = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
-            if os.name == "nt":
-                kw["creationflags"] = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
-            else:
-                kw["start_new_session"] = True
-            proc = subprocess.Popen(argv, **kw)
+            proc = subprocess.Popen(argv, **kw, **processes.detached())
             self._pidfile(name).write_text(str(proc.pid))
 
     def stop(self, name: str) -> None:
@@ -262,8 +281,6 @@ class ServiceManager:
             subprocess.run(["systemctl", "--user", "stop", f"{self.unit(name)}.service"], capture_output=True)
         elif b == "launchd":
             subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{self.label(name)}"], capture_output=True)
-        elif b == "schtasks":
-            subprocess.run(["schtasks", "/End", "/TN", self.task(name)], capture_output=True)
         pid = self._pid_alive(name)
         if pid:
             try:
@@ -279,6 +296,8 @@ class ServiceManager:
                         os.killpg(pid, signal.SIGKILL)
             except OSError:
                 pass
+        if b == "schtasks":  # after its programs: ending the task alone would leave them running
+            subprocess.run(["schtasks", "/End", "/TN", self.task(name)], capture_output=True)
         self._pidfile(name).unlink(missing_ok=True)
 
     def is_running(self, name: str) -> bool:
@@ -289,10 +308,7 @@ class ServiceManager:
         if b == "launchd":
             cp = subprocess.run(["launchctl", "print", f"gui/{os.getuid()}/{self.label(name)}"], capture_output=True, text=True)
             return "state = running" in cp.stdout
-        if b == "schtasks":
-            cp = subprocess.run(["schtasks", "/Query", "/TN", self.task(name), "/FO", "LIST"], capture_output=True, text=True)
-            return "Running" in cp.stdout
-        return self._pid_alive(name) is not None
+        return self._pid_alive(name) is not None  # Task Scheduler gives its answer in the language of Windows
 
     def uninstall(self, name: str) -> None:
         self.stop(name)

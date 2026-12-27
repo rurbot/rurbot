@@ -4,6 +4,7 @@
 import bz2
 import hashlib
 import io
+import os
 import tarfile
 import zipfile
 
@@ -19,7 +20,7 @@ def test_paths_layout(tmp_path):
     p.ensure()
     assert p.hermes_home == tmp_path / "rb" / "hermes"
     assert p.skills == tmp_path / "rb" / "data" / "skills"
-    assert p.secrets.is_dir() and oct(p.secrets.stat().st_mode)[-3:] == "700"
+    assert p.secrets.is_dir() and (os.name == "nt" or oct(p.secrets.stat().st_mode)[-3:] == "700")
 
 
 def test_state_roundtrip_merges_defaults(tmp_path):
@@ -112,3 +113,15 @@ def test_hermes_own_updates_are_switched_off(tmp_path):
     f.write_text("broken")
     hermes.own_updates(p, False)  # says so, doesn't stop the install
     assert f.read_text() == "broken"
+
+
+def test_a_file_is_replaced_although_someone_is_reading_it(tmp_path):
+    import threading
+    from rurbot.files import replace_file
+    f, new = tmp_path / "state.json", tmp_path / "state.tmp"
+    f.write_text("old")
+    new.write_text("new")
+    reader = f.open()
+    threading.Timer(0.5, reader.close).start()
+    replace_file(new, f)
+    assert f.read_text() == "new" and not new.exists()

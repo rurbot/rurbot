@@ -12,6 +12,9 @@ from pathlib import Path
 
 import pytest
 
+if sys.platform != "linux":
+    pytest.skip("the lock is a part of Linux", allow_module_level=True)
+
 LOCK = Path(__file__).resolve().parents[2] / "src/rurbot/data/hermes-plugin/lock.py"
 _spec = importlib.util.spec_from_file_location("rurbot_lock", LOCK)
 lock = importlib.util.module_from_spec(_spec)

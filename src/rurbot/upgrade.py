@@ -23,14 +23,16 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from . import __version__, bundle as bundle_mod, release
+from . import __version__, bundle as bundle_mod, platform_info, release
 from . import state as state_mod
+from .files import delete_folder
 from .paths import Paths
 from .proc import RurbotError, ok, run, say, step, warn
 
 # The published repository's `stable` branch (see release.py). Not read from the environment: the place
 # updates come from is fixed at install time and only the user changes it (`rurbot update apply --source`).
 DEFAULT_SOURCE = release.default_source()
+OLD_PROGRAMS = "rurbot-old-program"  # the same name in install.ps1
 
 
 # ------------------------------------------------------------------------------ helpers
@@ -50,7 +52,8 @@ def _checkout(source: str, dest: Path) -> Path:
     """Materialise a source spec (git URL with optional @ref, or a local folder) as a folder."""
     if Path(source).is_dir():
         if not (Path(source) / ".git").exists():
-            raise RurbotError("updates need a committed Git checkout; check a release repository instead")
+            raise RurbotError(f"this rurbot was installed from the folder {source}, which has no updates to look "
+                              "for: run the installer of a newer copy instead")
         if run(["git", "-C", source, "status", "--porcelain"], capture=True).stdout:
             raise RurbotError("the source changed since it was approved; commit or set aside local edits and check again")
         # Never build out of a mutable working directory, including its ignored files.
@@ -65,7 +68,7 @@ def _checkout(source: str, dest: Path) -> Path:
         run(args, timeout=600, env={"GIT_TERMINAL_PROMPT": "0"})  # never hang on a password prompt
     except RurbotError:
         # some servers (plain web servers, old git hosts) can't do shallow clones: fetch everything instead
-        shutil.rmtree(dest, ignore_errors=True)
+        delete_folder(dest)
         args = [x for x in args if x not in ("--depth", "1")]
         run(args, timeout=1800, env={"GIT_TERMINAL_PROMPT": "0"})
     return dest
@@ -81,15 +84,54 @@ def _components(b: dict[str, Any]) -> dict[str, str]:
     out = {"Hermes Agent": f"{b['hermes']['tag']} ({b['hermes']['commit'][:10]})",
            "Hindsight": b["hindsight"]["version"]}
     for tool, spec in b.get("tools", {}).items():
-        out[tool] = spec.get("version", "?")
+        if platform_info.platform_key() in spec.get("assets", {}):
+            out[tool] = spec.get("version", "?")
     return out
+
+
+def _tool_dir() -> Path | None:
+    cp = run([_uv(), "tool", "dir"], capture=True, check=False)
+    return Path(cp.stdout.strip()) if cp.returncode == 0 and cp.stdout.strip() else None
 
 
 def _tool_env_dir() -> Path | None:
     """uv's environment for the installed `rurbot` command (copied into rollback points)."""
-    cp = run([_uv(), "tool", "dir"], capture=True, check=False)
-    d = Path(cp.stdout.strip()) / "rurbot" if cp.returncode == 0 else None
-    return d if d and d.exists() else None
+    d = _tool_dir()
+    return d / "rurbot" if d and (d / "rurbot").exists() else None
+
+
+def delete_old_programs() -> None:
+    """What _set_program_aside put away and isn't in use any more."""
+    tools = _tool_dir() if sys.platform == "win32" else None
+    if tools:
+        shutil.rmtree(tools.parent / OLD_PROGRAMS, ignore_errors=True)
+
+
+def _set_program_aside() -> list[tuple[Path, Path]]:
+    """Windows doesn't let anyone replace a program that runs, and this one does. It can be moved, though; what isn't
+    in use any more is deleted at the next update. Returns what was where, and where it is now."""
+    tools = _tool_dir() if sys.platform == "win32" else None
+    if tools is None:
+        return []
+    delete_old_programs()
+    dest = tools.parent / OLD_PROGRAMS / f"{datetime.now(timezone.utc):%Y%m%dT%H%M%S%fZ}"
+    dest.mkdir(parents=True)
+    moved = []
+    for f in (tools / "rurbot", Path.home() / ".local" / "bin" / "rurbot.exe"):
+        if f.exists():
+            moved.append((f, f.rename(dest / f.name)))
+    return moved
+
+
+def _install_program(src: Path) -> None:
+    moved = _set_program_aside()
+    try:
+        run([_uv(), "tool", "install", "--force", "--python", "3.12", str(src)], timeout=1800)
+    except BaseException:
+        for f, old in moved:  # without the one from before there would be no `rurbot` to go back with
+            shutil.rmtree(f, ignore_errors=True) if f.is_dir() else f.unlink(missing_ok=True)
+            old.rename(f)
+        raise
 
 
 # ------------------------------------------------------------------------------ check
@@ -201,7 +243,7 @@ def _program_version() -> str:
     """The version the installed `rurbot` command reports, from a fresh process."""
     exe = shutil.which("rurbot")
     cmd = [exe] if exe else [sys.executable, "-m", "rurbot"]
-    cp = subprocess.run([*cmd, "--version"], capture_output=True, text=True, timeout=120)
+    cp = subprocess.run([*cmd, "--version"], capture_output=True, text=True, errors="replace", timeout=120)
     first = (cp.stdout or "").strip().splitlines()
     return first[0].split()[-1] if first else ""
 
@@ -242,6 +284,9 @@ def apply(paths: Paths, st: dict[str, Any], source: str | None = None,
     something else now, nothing is installed."""
     if not expect or not expect.get("commit"):
         raise RurbotError("run `rurbot update check` first; no checked commit to install")
+    # all that runs after the new files are in place, loaded while the files on disk are still this version's
+    from . import desktop, hermes, restore, selfmanage  # noqa: F401
+    from .memory import ops, server  # noqa: F401
     spec = _source(st, source)
     with tempfile.TemporaryDirectory() as d:
         src = _checkout(spec, Path(d) / "src")
@@ -254,7 +299,7 @@ def apply(paths: Paths, st: dict[str, Any], source: str | None = None,
         before = json.loads((pt / "point.json").read_text()).get("memories")
         step(f"installing rurbot {cand['version']}" + (f" (commit {cand['commit'][:12]})" if cand["commit"] else ""))
         try:
-            run([_uv(), "tool", "install", "--force", "--python", "3.12", str(src)], timeout=1800)
+            _install_program(src)
             st["rurbot"]["source"] = spec
             state_mod.save(paths.state_file, st)
             step("upgrading components (Hermes, memory engine, tools) to the new bundle")
@@ -270,7 +315,6 @@ def apply(paths: Paths, st: dict[str, Any], source: str | None = None,
             return _after_failure(paths, pt, exc)
     _remember_candidate(paths, st, None)
     ok(f"update complete; rollback point {pt.name} kept (rurbot update rollback)")
-    from . import desktop, restore
     if desktop._running(paths) or restore.inside_background(paths):
         say('What is open now still runs the version from before. "Restart rurbot" in rurbot Repair (menu) starts the new one.')
     return 0
@@ -309,10 +353,14 @@ def rollback(paths: Paths, st: dict[str, Any], point: str | None = None) -> int:
     except Exception:  # noqa: BLE001
         before_n = None
     # 1. the rurbot program
-    tool_env = _tool_env_dir()
-    if (pt / "rurbot-tool").exists() and tool_env:
+    if (pt / "rurbot-tool").exists() and _tool_dir():
+        _set_program_aside()
+        tool_env = _tool_dir() / "rurbot"
         shutil.rmtree(tool_env, ignore_errors=True)
         shutil.copytree(pt / "rurbot-tool", tool_env, symlinks=True)
+        command = Path.home() / ".local" / "bin" / "rurbot.exe"
+        if sys.platform == "win32" and not command.exists():
+            shutil.copy2(tool_env / "Scripts" / "rurbot.exe", command)
     # 2. config and state: components come from the point; memory, packs and settings stay live
     #    (memory may have moved to a newer generation since the point was taken)
     live = state_mod.load(paths.state_file)
@@ -462,4 +510,4 @@ def _destroy_sandbox(home: Path) -> None:
         pass
     from .memory.server import pg0_instance
     shutil.rmtree(Path.home() / ".pg0" / "instances" / pg0_instance(sp), ignore_errors=True)
-    shutil.rmtree(home, ignore_errors=True)
+    delete_folder(home)

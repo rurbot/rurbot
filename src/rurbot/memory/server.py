@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .. import providers, runner
+from .. import providers, runner, windows
 from ..hindsight import Hindsight
 from ..paths import Paths
 from ..proc import RurbotError, ok, run, step, warn
@@ -55,13 +55,16 @@ def installed_version(paths: Paths) -> str:
 def install(paths: Paths, bundle: dict[str, Any]) -> str:
     hs = bundle["hindsight"]
     want = hs["version"]
+    if venv_python(paths).exists():
+        windows.python_finds_runtime(paths, venv_python(paths))
     if installed_version(paths) == want:
         ok(f"memory engine Hindsight {want} already installed")
         return want
     uv = uv_bin()
-    step(f"installing memory engine Hindsight {want} (ONNX build, no GPU libraries)")
+    step(f"installing memory engine Hindsight {want} (ONNX build, no GPU libraries); this can take several minutes")
     if not venv_python(paths).exists():
         run([uv, "venv", "--python", hs["python"], str(paths.hs_venv)], quiet=True)
+        windows.python_finds_runtime(paths, venv_python(paths))
     from ..packs._common import retry
     retry(lambda: run([uv, "pip", "install", "--python", str(venv_python(paths)), f"{hs['package']}=={want}"],
                       quiet=True, timeout=1800))
@@ -129,7 +132,7 @@ def build_env(paths: Paths, state: dict[str, Any], llm_api_key: str, tenant_key:
         "HINDSIGHT_API_PORT": str(m["port"]),
         # one embedded-Postgres instance per rurbot home (sandboxes get their own); port is picked automatically
         "HINDSIGHT_API_DATABASE_URL": f"pg0://hindsight:{dbpass.current(paths)}@{pg0_instance(paths)}"
-                                      f"?data_dir={paths.hs_pgdata.as_posix()}",
+                                      f"?data_dir={windows.plain(paths.hs_pgdata).as_posix()}",
         "HINDSIGHT_API_EMBEDDINGS_PROVIDER": "onnx",
         "HINDSIGHT_API_RERANKER_PROVIDER": reranker(state),
         "HINDSIGHT_API_TENANT_EXTENSION": "hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension",
@@ -137,8 +140,9 @@ def build_env(paths: Paths, state: dict[str, Any], llm_api_key: str, tenant_key:
         "HINDSIGHT_API_ENABLE_BANK_LLM_HEALTH": "true",  # llm_problem() asks it
         "HF_HOME": (paths.hindsight / "models").as_posix(),
         **runner.NO_USAGE_REPORTS,
+        **windows.postgres_env(),
     }
-    if state["user"].get("timezone"):
+    if state["user"].get("timezone") and sys.platform != "win32":  # Windows programs would misread the name as UTC
         env["TZ"] = state["user"]["timezone"]
     p, model, base = memory_route(state)
     env.update(providers.hindsight_llm_env(p, model, base, llm_api_key, chatgpt_home(paths).as_posix()))
@@ -262,3 +266,7 @@ def llm_problem(paths: Paths, state: dict[str, Any]) -> str:
 
 def stop(paths: Paths) -> None:
     ServiceManager(paths).stop(SERVICE)
+    if sys.platform == "win32" and (paths.hs_pgdata / "postmaster.pid").exists():
+        # there the database goes on without the server, and its folder couldn't be moved or deleted
+        from .. import backup
+        run([backup.pg_bin("pg_ctl"), "stop", "-D", windows.plain(paths.hs_pgdata), "-m", "fast", "-w", "-t", "60"], check=False, quiet=True)

@@ -36,6 +36,8 @@ time, at pinned versions, and runs each one as its own program under its own lic
 | [uv](https://github.com/astral-sh/uv), the Python installer | 0.14.0 | MIT or Apache-2.0 | always |
 | [gitleaks](https://github.com/gitleaks/gitleaks), secret scanning for the memory repository | 8.30.1 | MIT | always |
 | [restic](https://github.com/restic/restic), backups | 0.20.0 | BSD-2-Clause | always |
+| [Git for Windows](https://github.com/git-for-windows/git) (portable) | 2.56.1 | GPL-2.0-only and others | on Windows without Git |
+| Microsoft's Visual C++ runtime, from the [msvc-runtime](https://pypi.org/project/msvc-runtime/) package | 14.51.36231 | Microsoft's terms for redistributable files (not open source) | on Windows |
 | rurbot's Python libraries: httpx, httpcore, h11, anyio, idna, PyYAML, tomli-w, typing-extensions, certifi, git-filter-repo | see `uv.lock` | BSD-3-Clause, MIT, PSF-2.0, MPL-2.0 | always |
 | [LiteLLM](https://github.com/BerriAI/litellm) proxy | 1.114.2 | MIT ² | model-gateway pack |
 | [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), speech engine | 2.0.4 | Apache-2.0 | voice pack |
@@ -74,6 +76,10 @@ GPL. Each download carries its own license folder:
 | `LICENSE.hermes.txt` | Hermes Agent's MIT license |
 | `THIRD-PARTY-NOTICES.txt` | the licenses of the JavaScript libraries built into the app |
 | `LICENSE.electron.txt`, `LICENSES.chromium.html` | Electron and Chromium |
+
+The Windows app also holds `conpty.dll` and `OpenConsole.exe` from
+[Windows Terminal](https://github.com/microsoft/terminal), as its terminal library node-pty ships them: MIT, Copyright (c)
+Microsoft Corporation.
 
 The build also writes a matching `-source.tar.gz`: the full Hermes source at the pinned commit plus
 rurbot's source. Publish it next to the app, so everyone who gets the app can get its source.

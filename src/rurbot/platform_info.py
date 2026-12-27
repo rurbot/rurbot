@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import ctypes.util
-import os
 import platform
 import shutil
 import socket
@@ -112,9 +111,13 @@ def disk_encryption_status() -> str:
             out = subprocess.run(["fdesetup", "status"], capture_output=True, text=True, timeout=10).stdout
             return "on" if "On" in out else "off"
         if s == "windows":
-            out = subprocess.run(["manage-bde", "-status", os.environ.get("SystemDrive", "C:")],
-                                 capture_output=True, text=True, timeout=20).stdout
-            return "on" if "Protection On" in out else ("off" if "Protection Off" in out else "unknown")
+            # what Explorer knows about the drive: manage-bde wants an administrator and speaks Windows' language
+            ask = ("(New-Object -ComObject Shell.Application).NameSpace($env:SystemDrive).Self"
+                   ".ExtendedProperty('System.Volume.BitLockerProtection')")
+            out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ask],
+                                 capture_output=True, text=True, errors="replace", timeout=60).stdout
+            # 8: encrypted, but the key lies open beside it until someone signs in with a Microsoft account
+            return {"1": "on", "6": "on", "2": "off", "5": "off", "8": "off"}.get(out.strip(), "unknown")
         if s == "linux":
             home = Path.home().resolve()
             out = subprocess.run(["lsblk", "-o", "TYPE,MOUNTPOINTS", "-r"], capture_output=True,

@@ -216,7 +216,7 @@ def test_a_second_writer_waits_for_the_first(home):
     lock = sm._lock_file(home)
     lock.parent.mkdir(parents=True, exist_ok=True)
     holder = subprocess.Popen([sys.executable, "-c",
-                               "import fcntl, sys, time\nf = open(sys.argv[1], 'a+')\nfcntl.flock(f, fcntl.LOCK_EX)\n"
+                               "import sys, time\nfrom rurbot.files import wait_for\nf = open(sys.argv[1], 'a+')\nwait_for(f)\n"
                                "print('held', flush=True)\ntime.sleep(1.5)\n", str(lock)], stdout=subprocess.PIPE, text=True)
     assert holder.stdout.readline().strip() == "held"
     t = time.monotonic()
@@ -465,6 +465,7 @@ def test_a_skill_name_cannot_point_elsewhere(home, name):
         skills.reject(home, name)
 
 
+@pytest.mark.linux
 def test_a_skill_cannot_bring_in_outside_files_or_unchecked_ones(home):
     from rurbot import skills
     _proposal(home)

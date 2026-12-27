@@ -66,7 +66,19 @@ url = "https://github.com/restic/restic/releases/download/v0.20.0/restic_0.20.0_
 sha256 = "bba9061c3dce081701ab353ec8cb73a78be73b71a538aad560f2d1067602b7fe"
 member = "restic_0.20.0_windows_amd64.exe"
 
-[desktop.linux-x86_64]
-url = "https://github.com/rurbot/rurbot/releases/download/v0.1.0-alpha.6/rurbot-desktop-a6a705983d77-linux-x86_64.tar.gz"
-sha256 = "69a6718289e393d17fc0cd787960c5ecbc2b875812e1d669bbf37575110668e4"
+# Microsoft's Visual C++ runtime, signed by Microsoft. The memory engine needs it and a new Windows doesn't have it;
+# this way it needs no administrator rights.
+[tools.vc-runtime]
+version = "14.51.36231"
 
+[tools.vc-runtime.assets.windows-x86_64]
+url = "https://files.pythonhosted.org/packages/98/33/be9ef68901200813fc174a06758b4ae48ca4eb58fa783280dd879d5fd048/msvc_runtime-14.51.36231-cp312-cp312-win_amd64.whl"
+sha256 = "89f70d1a37bb64164cdb09d02dd82d6b1400e1310be2995b4ed5a9f23efe2222"
+
+[desktop.linux-x86_64]
+url = "https://github.com/rurbot/rurbot/releases/download/v0.1.0-alpha.7/rurbot-desktop-a6a705983d77-linux-x86_64.tar.gz"
+sha256 = "6517b922a8ed433265b66265e0370600dff40080fd4cfdc0a4b8f987062de9ba"
+
+[desktop.windows-x86_64]
+url = "https://github.com/rurbot/rurbot/releases/download/v0.1.0-alpha.7/rurbot-desktop-a6a705983d77-windows-x86_64.tar.gz"
+sha256 = "fbe835a595bd9571dd4d7ae145901728f592d404ad651a3ad8b987f740cfeb07"

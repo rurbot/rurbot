@@ -5,25 +5,23 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
 import threading
 from pathlib import Path
 
-from .. import access, providers, runner, spending, state as state_mod
+from .. import access, processes, providers, runner, spending, state as state_mod
 from ..proc import RurbotError, run
 from ._common import hermes_tool, remove_skills, skills_loadable, write_skill
 
 NAME = "coding"
 SUMMARY = "agentic coding: OpenCode worker in git worktrees + coding skills"
 SIZE = "~150MB"
-PLATFORMS = {"linux"}
+PLATFORMS = {"linux", "windows"}
 REQUIRES: list[str] = []
 OPENCODE_VERSION = "1.19.6"
 
@@ -36,8 +34,7 @@ description: Do a coding task safely in a separate git worktree with OpenCode, t
 ---
 # Coding in a worktree
 
-1. The user's repository must be in a folder shared for editing (otherwise ask, then share it with the rurbot
-   tool). `git status` must be clean (otherwise ask). Create a branch and worktree in your files folder:
+1. @REPOSITORY@ `git status` must be clean (otherwise ask). Create a branch and worktree in your files folder:
    `git worktree add ~/rurbot-files/<repo>-<short-task> -b rurbot/<short-task>` (write the full path).
 2. Run the worker there with the rurbot tool: `rurbot code <worktree> "<precise task, acceptance criteria, test
    command>"`. The user is asked first, because it uses their AI service on its own for a while.
@@ -45,7 +42,8 @@ description: Do a coding task safely in a separate git worktree with OpenCode, t
 4. Report to the user: what changed, test results, anything uncertain. Merge (`git merge rurbot/<short-task>`)
    ONLY after the user approves. Then `git worktree remove <worktree>`.
 5. Never push, publish packages, or change CI secrets without explicit approval.
-"""}
+""".replace("@REPOSITORY@", """The user's repository must be in a folder shared for editing (otherwise ask, then share it with the rurbot
+   tool).""" if os.name != "nt" else "Work only in a repository the user named.")}
 
 
 def root(paths) -> Path:
@@ -53,8 +51,9 @@ def root(paths) -> Path:
 
 
 def _opencode_bin(paths) -> Path:
-    base = root(paths) / "npm" / "node_modules" / ".bin"
-    return base / ("opencode.cmd" if os.name == "nt" else "opencode")
+    modules = root(paths) / "npm" / "node_modules"
+    # On Windows .bin holds batch files, and those would run parts of the task's text as commands.
+    return modules / "opencode-ai" / "bin" / "opencode.exe" if os.name == "nt" else modules / ".bin" / "opencode"
 
 
 def _opencode_config(st: dict) -> dict:
@@ -127,14 +126,17 @@ def _work(paths, st, folder: str, task: str, timeout: float, own: str, check: bo
     env |= {"HOME": own, "OPENCODE_DISABLE_PROJECT_CONFIG": "1", "PATH": f"{node}:/usr/local/bin:/usr/bin:/bin", "OPENCODE_CONFIG": str(_write_config(paths, st)),
             **_key(paths, st)}
     argv = [*lock, str(_opencode_bin(paths)), "run", "--format", "json", task]
-    proc = subprocess.Popen(argv, cwd=where, env=env, text=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, start_new_session=True)
+    if os.name == "nt":
+        env |= {k: os.environ[k] for k in ("SYSTEMROOT", "SYSTEMDRIVE", "COMSPEC", "PATHEXT", "WINDIR") if k in os.environ}
+        env |= {k: own for k in ("USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP")}
+        env["PATH"] = os.pathsep.join([str(node), os.environ.get("PATH", "")])
+    proc = subprocess.Popen(argv, cwd=where, env=env, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **processes.detached())
     stopped: list[str] = []
 
     def stop(why: str) -> None:
         stopped.append(why)
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(proc.pid, signal.SIGKILL)
+        processes.end_group(proc.pid)
     timer = threading.Timer(timeout, stop, [f"after {int(timeout / 60)} minutes"])
     timer.start()
     said: list[str] = []
