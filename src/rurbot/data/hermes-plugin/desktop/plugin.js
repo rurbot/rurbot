@@ -189,8 +189,10 @@ function RurbotPage({ ctx }) {
       jsx('p', { className: 'text-xs text-(--ui-text-tertiary)',
         children: 'If the app itself misbehaves, close it and open “rurbot Repair” from the menu: it works '
           + 'without the app and without the AI. In a chat, /rurbot shows this summary too.' }),
-      jsx('div', { children: jsx(Button, { size: 'sm', variant: 'outline', onClick: () => openRepair(''),
-        children: 'Open rurbot Repair' }) })
+      jsxs('div', { className: 'flex flex-wrap gap-2', children: [
+        jsx(Button, { size: 'sm', variant: 'outline', onClick: () => openRepair(''), children: 'Open rurbot Repair' }),
+        jsx(Button, { size: 'sm', variant: 'outline', onClick: () => openRepair('report'), children: 'Report a problem' })
+      ] })
     ]
   })
 }

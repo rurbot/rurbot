@@ -328,7 +328,7 @@ def _after_failure(paths: Paths, pt: Path, exc: BaseException) -> int:
         return 1
     warn(f"update failed: {exc} — rolling back to {pt.name}")
     try:
-        rc = rollback(paths, st, pt.name)
+        rc = rollback(paths, st, pt.name, automatic=True)
     except Exception as rexc:  # noqa: BLE001
         warn(f"the rollback did not finish: {rexc}. Your memory files are untouched; {manual}, or "
              "reinstall with the installer.")
@@ -337,8 +337,8 @@ def _after_failure(paths: Paths, pt: Path, exc: BaseException) -> int:
 
 
 # ------------------------------------------------------------------------------ rollback
-def rollback(paths: Paths, st: dict[str, Any], point: str | None = None) -> int:
-    from . import hermes
+def rollback(paths: Paths, st: dict[str, Any], point: str | None = None, automatic: bool = False) -> int:
+    from . import desktop, hermes
     from .memory import ops, server
     pts = list_points(paths)
     if not pts:
@@ -346,6 +346,9 @@ def rollback(paths: Paths, st: dict[str, Any], point: str | None = None) -> int:
     pt = next((p for p in pts if p.name == point), None) if point else pts[-1]
     if not pt:
         raise RurbotError(f"no rollback point {point}; have: {', '.join(p.name for p in pts)}")
+    if platform_info.system() == "windows" and not automatic and desktop._running(paths):
+        raise RurbotError("nothing was changed. Close the app first, then go back: on Windows, the version from before "
+                          "may not be able to put its own app back while this one is open")
     meta = json.loads((pt / "point.json").read_text())
     step(f"rolling back to {pt.name} (rurbot {meta['rurbot']}, bundle {meta['bundle']})")
     try:  # how much memory there is now: the rollback must not lose any of it

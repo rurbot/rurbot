@@ -4,6 +4,7 @@
 the page's own token and origin, and keys never reach a command line."""
 import http.client
 import json
+import socket
 import os
 import threading
 from pathlib import Path
@@ -83,6 +84,18 @@ def test_changes_need_origin_and_token(srv, monkeypatch):
     assert status == 200 and json.loads(out)["state"] == "running"
     paths, action, arg, where, key, extra = started[0]
     assert (action, arg, where, key, extra) == ("restore", "/media/usb/bk", "repair", "s3cret key", None)
+
+
+def test_a_refusal_waits_for_the_whole_request(srv):
+    """Closing with a part unread makes Windows cut the connection, and the browser never sees the answer."""
+    with socket.create_connection(("127.0.0.1", srv.port), timeout=10) as c:
+        c.sendall(f"POST /api/start HTTP/1.1\r\nHost: 127.0.0.1:{srv.port}\r\nContent-Length: 2\r\n\r\n".encode())
+        c.settimeout(0.5)
+        with pytest.raises(TimeoutError):
+            c.recv(100)
+        c.settimeout(10)
+        c.sendall(b"{}")
+        assert b" 403 " in c.recv(100)
 
 
 def test_overview_offers_services_and_marks_memory_limits(srv):
@@ -222,3 +235,69 @@ def test_repair_leaves_the_service_it_may_have_to_restart(srv, monkeypatch, tmp_
         assert ran[0][:3] == ["/usr/bin/systemd-run", "--user", "--scope"] and ran[0][-3:] == ["repair", "--section", "ai"]
     repair.leave_service(srv.paths, tmp_path / "none")  # no such file outside Linux
     assert len(ran) == moves
+
+
+@pytest.fixture
+def ask(srv, monkeypatch):
+    from rurbot import doctor
+    monkeypatch.setattr(doctor, "checks", lambda p, st: [doctor.Check("tools", "ok", "gitleaks, restic")])
+    head = {"Cookie": login(srv), "Origin": f"http://127.0.0.1:{srv.port}", "X-Rurbot-Token": srv.csrf}
+
+    def post(path, body):
+        status, _, out = req(srv, "POST", path, head, body)
+        return status, json.loads(out)
+    return post
+
+
+def test_a_report_is_shown_first_and_what_is_shown_is_what_goes(ask, monkeypatch, tmp_path):
+    from rurbot import report
+    sent = []
+    monkeypatch.setattr(report, "send", lambda paths, text, code: sent.append((text, code)) or "R-7")
+    status, shown = ask("/api/report", {"said": "The app stays grey"})
+    assert status == 200 and "The app stays grey" in shown["text"] and "✓ tools" in shown["text"] and sent == []
+    changed = shown["text"] + "\nж" * 20_000  # larger than other requests, and changed by the user
+    assert ask("/api/report-send", {"text": changed, "code": "the code"}) == (200, {"number": "R-7"})
+    assert sent == [(changed, "the code")]
+
+
+def test_a_report_can_be_saved_or_taken_to_github(ask, tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    status, saved = ask("/api/report-save", {"text": "the report"})
+    assert status == 200 and Path(saved["file"]).read_text() == "the report"
+    status, link = ask("/api/report-github", {"said": "grey", "text": "== Health check\nfine"})
+    assert status == 200 and link["url"].startswith("https://github.com/") and "grey" in link["url"]
+
+
+def test_a_report_that_cannot_be_sent_says_why(ask, monkeypatch):
+    from rurbot import release
+    monkeypatch.setattr(release, "REPORTS", "")
+    status, answer = ask("/api/report-send", {"text": "x"})
+    assert status == 400 and "Save it as a file" in answer["error"]
+
+
+def test_the_page_knows_whether_reports_can_be_sent(srv, monkeypatch):
+    from rurbot import release
+    cookie = login(srv)
+    for address in ("", "https://reports.example/"):
+        monkeypatch.setattr(release, "REPORTS", address)
+        o = json.loads(req(srv, "GET", "/api/overview", {"Cookie": cookie})[2])
+        assert o["can_send_report"] is bool(address) and o["is_tester"] is False
+    srv.paths.secrets.mkdir(parents=True, exist_ok=True)
+    (srv.paths.secrets / "tester-code").write_text("rurbot-tester-" + "a" * 24)
+    o = json.loads(req(srv, "GET", "/api/overview", {"Cookie": cookie})[2])
+    assert o["is_tester"] is True and "rurbot-tester-" not in json.dumps(o)  # the page never gets the code itself
+
+
+def test_the_page_says_that_sending_is_for_invited_testers_and_not_public_yet():
+    page = (Path(repair.__file__).parent / "data/repair.html").read_text(encoding="utf-8")
+    box = page[page.index('<div id="sendbox"'):page.index('id="reportnote"')]
+    assert "For invited testers" in box and "isn’t a public feature yet" in box and 'id="sendbtn"' in box
+    assert "savebtn" not in box and "githubbtn" not in box  # those are for everybody
+    assert "Everyone else: please use GitHub" in box
+
+
+@pytest.mark.parametrize("address", ["", "bugs@example.org"])
+def test_the_page_offers_email_only_when_the_project_has_an_address(srv, monkeypatch, address):
+    from rurbot import release
+    monkeypatch.setattr(release, "EMAIL", address)
+    assert json.loads(req(srv, "GET", "/api/overview", {"Cookie": login(srv)})[2])["report_email"] == address

@@ -28,13 +28,14 @@ from pathlib import Path
 from typing import Any
 
 from . import bundle as bundle_mod
-from . import panel, providers, state as state_mod
+from . import panel, providers, release, report, state as state_mod
 from .files import replace_file
 from .paths import Paths
 from .proc import RurbotError, say
 
 IDLE = 30 * 60
 COOKIE = "rurbot_repair"
+SECTIONS = ("ai", "restore", "report")  # parts of the page a link can open at
 
 
 class Session:
@@ -106,7 +107,7 @@ def make_handler(s: Session):
             q = dict(x.split("=", 1) for x in query.split("&") if "=" in x)
             if path == "/" and q.get("c") and s.link_code and secrets.compare_digest(q["c"], s.link_code):
                 s.link_code = ""  # one use only
-                where = "/#" + q["s"] if q.get("s") in ("ai", "restore") else "/"
+                where = "/#" + q["s"] if q.get("s") in SECTIONS else "/"
                 return self._send(303, b"", "text/plain", {
                     "Location": where, "Set-Cookie": f"{COOKIE}={s.cookie}; HttpOnly; SameSite=Strict; Path=/"})
             if not self._cookie_ok():
@@ -124,6 +125,9 @@ def make_handler(s: Session):
                            "memory": (st.get("memory") or {}).get("llm_provider", ""),
                            "limit": (st.get("spending") or {}).get("monthly_limit") or ""}
                 o["app_open"] = desktop._running(s.paths)
+                o["can_send_report"] = bool(release.REPORTS)
+                o["report_email"] = release.EMAIL
+                o["is_tester"] = bool(report.tester_code(s.paths))
                 # the installed version does the restart, and "go back" may have put an older one there
                 installed = Path(panel.__file__)
                 o["can_restart"] = installed.is_file() and "def restart(" in installed.read_text(encoding="utf-8")
@@ -133,6 +137,12 @@ def make_handler(s: Session):
             return self._send(404, b"not found", "text/plain")
 
         def do_POST(self):  # noqa: N802
+            # read before any refusal: Windows cuts a connection that is closed with a part unread
+            try:
+                n = min(max(int(self.headers.get("Content-Length", "0")), 0), 400_000)  # a report, as the user changed it
+            except ValueError:
+                n = 0
+            raw = self.rfile.read(n)
             if not self._host_ok() or not self._cookie_ok():
                 return self._send(403, b"forbidden", "text/plain")
             origin = self.headers.get("Origin", "")
@@ -141,8 +151,7 @@ def make_handler(s: Session):
                 return self._send(403, b"forbidden", "text/plain")
             s.last = time.monotonic()
             try:
-                n = min(int(self.headers.get("Content-Length", "0")), 64_000)
-                body = json.loads(self.rfile.read(n) or b"{}")
+                body = json.loads(raw or b"{}")
             except ValueError:
                 return self._json({"error": "unreadable request"}, 400)
             path = self.path
@@ -156,6 +165,14 @@ def make_handler(s: Session):
                     j = panel.start(s.paths, str(body.get("action", "")), str(body.get("arg", "")), "repair",
                                     key, extra or None)
                     return self._json(j)
+                if path == "/api/report":
+                    return self._json({"text": report.build(s.paths, str(body.get("said", "")))})
+                if path == "/api/report-send":
+                    return self._json({"number": report.send(s.paths, str(body.get("text", "")), str(body.get("code", "")))})
+                if path == "/api/report-save":
+                    return self._json({"file": str(report.save(str(body.get("text", ""))))})
+                if path == "/api/report-github":
+                    return self._json({"url": report.github_url(str(body.get("said", "")), str(body.get("text", "")))})
                 if path == "/api/open-app":
                     from . import desktop
                     st = state_mod.load(s.paths.state_file)
@@ -218,7 +235,7 @@ def serve(paths: Paths, open_browser: bool = True, section: str = "") -> int:
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(s))
     httpd.daemon_threads = True
     s.port = httpd.server_address[1]
-    url = f"http://127.0.0.1:{s.port}/?c={s.link_code}" + (f"&s={section}" if section in ("ai", "restore") else "")
+    url = f"http://127.0.0.1:{s.port}/?c={s.link_code}" + (f"&s={section}" if section in SECTIONS else "")
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     _write_link(paths, url)
     say("rurbot Repair is open in your web browser.")

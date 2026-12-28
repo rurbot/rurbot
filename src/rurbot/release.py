@@ -6,6 +6,9 @@ install/install.sh, install/install.ps1 and README.md) before a release."""
 
 REPOSITORY = "rurbot/rurbot"  # "owner/repo" on GitHub; empty means not published
 CHANNEL = "stable"       # the branch users install and update from; it only moves when a release is made
+# where "Report a problem" sends the reports of invited testers; empty: not offered
+REPORTS = "https://rurbot.com/report-a-bug/"
+EMAIL = "bugs@rurbot.com"  # where everybody can send a saved report; empty: not offered
 
 
 def default_source() -> str:

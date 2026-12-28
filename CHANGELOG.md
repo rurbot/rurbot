@@ -4,6 +4,20 @@ SPDX-License-Identifier: GPL-3.0-or-later
 -->
 # Changelog
 
+## 0.1.0a8
+
+Released on 28 December 2026.
+
+- **Report a problem.** rurbot Repair, the "Health & backup" page and `rurbot report` make a text with the version, your
+  system, the health check and the end of the logs. Conversations and memory stay out. You see and can change it before you
+  save it, take it to GitHub or send it by email to bugs@rurbot.com.
+- **For invited testers:** with a personal code, they send a report straight to the maintainers. This isn't a public feature
+  yet.
+- The installer says how large the app's download is on Windows (180 MB).
+- On Windows, rurbot Repair could show a connection error instead of saying why it refused something.
+- On Windows, an update that brings a new app no longer fails while the app is open. Going back to the version before asks you
+  to close the app first.
+
 ## 0.1.0a7
 
 Released on 27 December 2026.

@@ -3,6 +3,7 @@
 """The shared core of the rurbot page, /rurbot and the Repair page: a fixed list of actions, checked arguments,
 one job at a time, honest job outcomes, and an overview that opens even when parts are broken."""
 import json
+import os
 import subprocess
 import sys
 
@@ -213,7 +214,7 @@ def running(paths, monkeypatch):
                                 log_file=paths.logs / f"{name}.log"))
     (paths.run / "memory.spec").write_text("not started here")
     done = []
-    monkeypatch.setattr(desktop, "_running", lambda p: True)
+    monkeypatch.setattr(desktop, "_running", lambda p: "app closed" not in done)
     monkeypatch.setattr(desktop, "quit_app", lambda p: done.append("app closed") or True)
     monkeypatch.setattr(restore, "_stop_background", lambda p: done.append("Hermes' gateway stopped"))
     monkeypatch.setattr(desktop, "open_first_conversation", lambda p, st: done.append("app opened") or "ready")
@@ -232,6 +233,21 @@ def test_restart_closes_the_app_restarts_all_background_programs_and_opens_the_a
     # the new app would start another, and the old one would go on
     assert done == ["app closed", "Hermes' gateway stopped", ("memory", True), "app opened"]
     assert all(before) and all(pids()) and not set(before) & set(pids())  # new processes, both running
+
+
+def test_restart_removes_the_app_that_was_open_during_an_update(paths, running):
+    from rurbot import desktop
+    commit = state_mod.load(paths.state_file)["hermes"].get("commit") or "a" * 40
+    st = state_mod.load(paths.state_file)
+    st["hermes"]["commit"] = commit
+    old, new = desktop.root(paths) / commit[:12], desktop.root(paths) / f"{commit[:12]}-2"
+    for i, d in enumerate((old, new)):
+        d.mkdir(parents=True)
+        desktop.app_binary(d).write_text("")
+        (d / ".rurbot-sha256").write_text(str(i))
+        os.utime(d / ".rurbot-sha256", (i, i))
+    assert panel.restart(paths, st) == 0
+    assert new.exists() and not old.exists()
 
 
 def test_restart_changes_nothing_while_the_app_stays_open(paths, running, monkeypatch):

@@ -297,6 +297,8 @@ def restart(paths: Paths, st: dict[str, Any]) -> int:
     if not desktop.quit_app(paths):
         raise RurbotError("the app is still open, so nothing was restarted. If it asks whether to stop its work, "
                           "answer there, then try again")
+    if app := desktop.current(paths, st):
+        desktop.remove_old(paths, app)  # an update leaves the app that was open, on Windows
     problems = []
     try:
         restore._stop_background(paths)  # Hermes' gateway outlives the app, which would only connect to it again

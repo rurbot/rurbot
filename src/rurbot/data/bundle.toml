@@ -76,9 +76,9 @@ url = "https://files.pythonhosted.org/packages/98/33/be9ef68901200813fc174a06758
 sha256 = "89f70d1a37bb64164cdb09d02dd82d6b1400e1310be2995b4ed5a9f23efe2222"
 
 [desktop.linux-x86_64]
-url = "https://github.com/rurbot/rurbot/releases/download/v0.1.0-alpha.7/rurbot-desktop-a6a705983d77-linux-x86_64.tar.gz"
-sha256 = "6517b922a8ed433265b66265e0370600dff40080fd4cfdc0a4b8f987062de9ba"
+url = "https://github.com/rurbot/rurbot/releases/download/v0.1.0-alpha.8/rurbot-desktop-a6a705983d77-linux-x86_64.tar.gz"
+sha256 = "d7579c943ab5ee351dbcbe9ce7d5b25900797c31ea928de727e748bbec04a2c4"
 
 [desktop.windows-x86_64]
-url = "https://github.com/rurbot/rurbot/releases/download/v0.1.0-alpha.7/rurbot-desktop-a6a705983d77-windows-x86_64.tar.gz"
-sha256 = "fbe835a595bd9571dd4d7ae145901728f592d404ad651a3ad8b987f740cfeb07"
+url = "https://github.com/rurbot/rurbot/releases/download/v0.1.0-alpha.8/rurbot-desktop-a6a705983d77-windows-x86_64.tar.gz"
+sha256 = "00c2f100845b7f3d7bae1038bffe4b6f482b4226b5f94c7b095f2ce84f9ddb93"

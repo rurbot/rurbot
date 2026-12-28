@@ -74,7 +74,7 @@ class Open(BaseModel):
 def open_repair(body: Open) -> dict:
     """Open rurbot Repair in the web browser (for the AI-service choice and the bigger fixes)."""
     exe = _home() / "bin" / "rurbot"
-    section = body.section if body.section in ("ai", "restore") else ""
+    section = body.section if body.section in ("ai", "restore", "report") else ""
     log = _home() / "logs" / "repair.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     try:

@@ -15,7 +15,7 @@ rurbot is a thin layer over open-source parts:
 - [Hindsight](https://github.com/vectorize-io/hindsight): long-term memory.
 - A memory folder you own: plain text files with their history in git.
 
-> **Early test version (0.1.0a7).** Try it with data you can afford to lose, and don't rely on it as
+> **Early test version (0.1.0a8).** Try it with data you can afford to lose, and don't rely on it as
 > your only copy of anything. Reviews before this release found ways to lose data and incomplete recovery. The ones
 > we know of are fixed or the feature is switched off, but there may be more. On Linux it was tested in fresh
 > containers, and one user so far has it on a physical computer. On Windows it was tested on one virtual computer
@@ -117,7 +117,8 @@ Just talk to it: "Call me Alex", "add the voice pack", "always answer briefly", 
 
 After the install you don't need a terminal for upkeep. **rurbot Repair** in the menu works without the app and
 without the AI: it checks and fixes the installation, changes the AI service, restores a backup, installs updates,
-goes back from one, opens the app, and restarts rurbot. In a chat, `/rurbot` shows the status without using the AI. The
+goes back from one, opens the app, restarts rurbot and makes a problem report. In a chat, `/rurbot` shows the status
+without using the AI. The
 desktop app also has a **Health & backup** page.
 
 ```text
@@ -126,6 +127,7 @@ rurbot app                    open the desktop app (if installed)
 rurbot setup                  change the AI service
 rurbot doctor                 check that everything works
 rurbot repair                 check and fix in your web browser
+rurbot report                 make a problem report, to read, save and pass on
 rurbot self log               what the assistant changed about rurbot itself
 rurbot self undo ID           undo one of those changes
 rurbot self folder list       show the folders you shared with the assistant
@@ -175,6 +177,7 @@ in the conversation.
 | Text to be read aloud, **without the voice pack** | Microsoft's online Edge voice service (Hermes' default) | when you have a reply spoken |
 | Encrypted backups | the location you chose | when you set one up, then daily and on request |
 | Messages | the messaging service (such as Telegram) | only if you connect one |
+| A problem report, as you saw it on the screen | the maintainers' private inbox (rurbot.com, then a private GitHub repository) | only for invited testers, each time they press "Send as a tester" |
 | Requests for programs and models | GitHub, PyPI, npm, Hugging Face and similar | at install, when adding packs and on updates |
 | Requests for update and model lists | where you installed from, your AI service and public model catalogs | update check nightly; model lists during setup and model choice |
 
@@ -315,10 +318,10 @@ problems reported from there have been fixed (see the [changelog](CHANGELOG.md))
 containers.
 
 On **Windows 11** everything so far was tested on one virtual computer: installing, updating, going back to the version
-before, uninstalling, the app, memory, backup and restore, the nightly job, rurbot Repair, and the packs `search`,
-`browser`, `voice`, `lang-bg`, `coding`, `sysadmin` and `always-on`. `computer-use` was only installed. Not tried there: a
-physical computer, a microphone, restarting the computer, `local-models`, `model-gateway`, `evolve`, and antivirus programs
-other than Windows' own.
+before, uninstalling, the app, memory, backup and restore, the nightly job, restarting the computer, rurbot Repair, and the
+packs `search`, `browser`, `voice`, `lang-bg`, `coding`, `sysadmin` and `always-on`. `computer-use` was only installed. Not
+tried there: a physical computer, a microphone, `local-models`, `model-gateway`, `evolve`, and antivirus programs other than
+Windows' own.
 
 **Not tested on Linux:** the app's password prompt, the nightly job and a restart on a physical computer (they were tested on a
 virtual one, with the XFCE desktop), GNOME and Wayland, ChatGPT-plan sign-in, a microphone, other Linux distributions, ARM64, and first-time users working alone.
@@ -343,9 +346,17 @@ that gave us the word "robot". The logo is newly drawn (provenance in `src/rurbo
 
 ## Help and feedback
 
-This is a test version, so reports help a lot. Tell us what went wrong or was confusing in
-[an issue](https://github.com/rurbot/rurbot/issues), with the output of `rurbot --version` and `rurbot doctor`. Issues are
-public: remove names, addresses and keys first. Report security problems privately, see [SECURITY.md](SECURITY.md).
+This is a test version, so reports help a lot. Open rurbot Repair and choose "Report a problem", or type `rurbot report`
+in a terminal. It makes a text with rurbot's version, your system, the health check and the end of the logs. Your
+conversations and memory stay out, and names, addresses and keys are hidden where rurbot recognises them. Look it over
+before you pass it on.
+
+You can add it to [an issue](https://github.com/rurbot/rurbot/issues) on GitHub, where everyone can read it, or save it as a
+file and send it by email to [bugs@rurbot.com](mailto:bugs@rurbot.com), which only the maintainers read. Report security
+problems privately, see [SECURITY.md](SECURITY.md).
+
+Repair also has a part "For invited testers": with a personal code, they send a report straight to the maintainers. That
+isn't a public feature yet. We're trying it out with a few people we invited.
 
 ## Develop
 

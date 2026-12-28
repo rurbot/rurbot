@@ -393,3 +393,17 @@ def test_an_update_loads_all_it_needs_before_the_files_change(tmp_path, home):
                         capture_output=True, text=True)
     assert {f"rurbot.{m}" for m in ("desktop", "restore", "backup", "hermes", "selfmanage", "memory.server",
                                     "memory.ops")} <= set(cp.stdout.splitlines()[-1].split()), cp.stderr
+
+
+@pytest.mark.parametrize(("system", "automatic", "refused"), [("windows", False, True), ("windows", True, False),
+                                                              ("linux", False, False)])
+def test_going_back_on_windows_needs_the_app_closed(home, monkeypatch, system, automatic, refused):
+    """0.1.0a7 can't replace an open app there. A failed update still goes back by itself: it left the app alone."""
+    from rurbot import desktop
+    pt = home.rollback / "20261228T000000Z"
+    pt.mkdir(parents=True)
+    (pt / "point.json").write_text("not reached when refused")
+    monkeypatch.setattr(upgrade.platform_info, "system", lambda: system)
+    monkeypatch.setattr(desktop, "_running", lambda p: True)
+    with pytest.raises(RurbotError if refused else ValueError, match="Close the app" if refused else None):
+        upgrade.rollback(home, state_mod.load(home.state_file), pt.name, automatic=automatic)

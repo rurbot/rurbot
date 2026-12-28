@@ -38,7 +38,9 @@ def root(paths: Paths) -> Path:
 
 
 def app_dir(paths: Paths, commit: str) -> Path:
-    return root(paths) / commit[:12]
+    """The app's folder; the newest one, where an open app kept its own (see install)."""
+    done = list(root(paths).glob(f"{commit[:12]}*/.rurbot-sha256"))  # written last
+    return max(done, key=lambda f: f.stat().st_mtime_ns).parent if done else root(paths) / commit[:12]
 
 
 def app_binary(d: Path) -> Path:
@@ -96,7 +98,8 @@ def install(paths: Paths, b: dict[str, Any], st: dict[str, Any]) -> bool:
             event("desktop", status="unavailable")
             return False
         where, sha = src
-        step("installing the desktop app (about 150 MB download)")
+        size = 180 if platform_info.system() == "windows" else 150
+        step(f"installing the desktop app (about {size} MB download)")
         cache = paths.home / "cache"
         if "://" in where and not where.startswith("file://"):
             if not sha:
@@ -113,16 +116,17 @@ def install(paths: Paths, b: dict[str, Any], st: dict[str, Any]) -> bool:
             tf.extractall(tmp, filter="data")
         inner = next((p for p in tmp.iterdir() if p.is_dir()), None)
         src_dir = inner if (inner and app_binary(inner).exists()) else tmp
-        if d.exists():  # moved first: it may be open, and Windows doesn't delete files in use
-            d.rename(root(paths) / f"old-{time.time_ns()}")
+        if d.exists():
+            try:
+                d.rename(root(paths) / f"old-{time.time_ns()}")
+            except PermissionError:  # Windows doesn't move an open app's folder: the new one goes beside it
+                d = root(paths) / f"{commit[:12]}-{time.time_ns()}"
         shutil.move(str(src_dir), str(d))
         shutil.rmtree(tmp, ignore_errors=True)
         if sha:
             (d / ".rurbot-sha256").write_text(sha)
-        for old in root(paths).iterdir():
-            if old.is_dir() and old != d:
-                shutil.rmtree(old, ignore_errors=True)
         failed_marker(paths).unlink(missing_ok=True)
+    remove_old(paths, d)
     _write_launcher(paths, d)
     _write_menu_entry(paths, st, d)
     quiet_hermes_guidance(paths)
@@ -130,6 +134,15 @@ def install(paths: Paths, b: dict[str, Any], st: dict[str, Any]) -> bool:
     ok("desktop app ready")
     event("desktop", status="ready")
     return True
+
+
+def remove_old(paths: Paths, keep: Path) -> None:
+    """The folders of earlier apps. On Windows not while the app is open: it may be one of them."""
+    if platform_info.system() == "windows" and _running(paths):
+        return
+    for old in root(paths).iterdir():
+        if old.is_dir() and old != keep:
+            shutil.rmtree(old, ignore_errors=True)
 
 
 # Hermes' own welcome screens and nudges ("Welcome to Hermes", "Hermes got a new look", the check-in

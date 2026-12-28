@@ -42,6 +42,11 @@ def _from_assistant() -> bool:
     return False
 
 
+def _terminal() -> bool:
+    """A person at a terminal, who can be asked."""
+    return sys.stdin.isatty() and not _from_assistant()
+
+
 def _require_tty(action: str) -> None:
     if not sys.stdin.isatty() or _from_assistant():
         raise RurbotError(f"`{action}` must be run by you in a terminal, not by the assistant")
@@ -498,6 +503,28 @@ def cmd_repair(a) -> int:
     return repair.serve(Paths.default(), open_browser=not a.no_browser, section=a.section)
 
 
+def cmd_report(a) -> int:
+    from . import release, report
+    paths, person = Paths.default(), _terminal()
+    said = input("What happened? (one line, or just press Enter) ") if person else ""
+    f = report.save(report.build(paths, said))
+    say(f"The report is in {f}\nIt has rurbot's version, your system, the health check and the end of the logs. Your "
+        "conversations and memory stay out, and names, addresses and keys are hidden where rurbot recognises them. "
+        "Look it over; you can change it.")
+    if release.REPORTS and person and report.tester_code(paths):
+        if input("You're an invited tester. Send it to rurbot's maintainers now? [y/N] ").strip().lower() in ("y", "yes"):
+            say(f"✓ sent. Its number is {report.send(paths, f.read_text(encoding='utf-8'))}")
+            return 0
+    elif release.REPORTS and person:
+        say("Sending it straight to rurbot's maintainers isn't public yet, only for testers they invited. If you have a "
+            "tester code, enter it in rurbot Repair, under \"Report a problem\".")
+    if release.REPOSITORY:
+        say(f"To report it on GitHub, where everyone can read it: https://github.com/{release.REPOSITORY}/issues/new?template=bug.yml")
+    if release.EMAIL:
+        say(f"Or send the file by email to {release.EMAIL}: only rurbot's maintainers read it")
+    return 0
+
+
 def cmd_panel(a) -> int:
     """The pages' and the chat command's door to rurbot (they run it; people use the pages)."""
     import json
@@ -758,8 +785,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     rp = sp.add_parser("repair", help="check and fix rurbot in your web browser (works without the app or the AI)")
     rp.add_argument("--no-browser", action="store_true", help="only print the link")
-    rp.add_argument("--section", choices=("ai", "restore"), default="", help="open at this part of the page")
+    rp.add_argument("--section", choices=("ai", "restore", "report"), default="", help="open at this part of the page")
     rp.set_defaults(fn=cmd_repair)
+    sp.add_parser("report", help="make a problem report, to read, save and pass on").set_defaults(fn=cmd_report)
     pn = sp.add_parser("panel", help="status and actions for the rurbot page, /rurbot and rurbot Repair")
     pn.add_argument("panel_cmd", choices=("status", "start", "job", "chat", "_job", "_restart"))
     pn.add_argument("action", nargs="?", default="")
@@ -806,6 +834,8 @@ def main(argv: list[str] | None = None) -> int:
             event("error", message=str(exc))
         else:
             print(f"✗ {exc}", file=sys.stderr)
+            if _terminal() and argv[0] != "report":
+                print("  If this looks like a fault in rurbot, make a report with: rurbot report", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         print("\ninterrupted", file=sys.stderr)

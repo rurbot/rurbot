@@ -19,6 +19,7 @@
   main { max-width: 46rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
   h1 { font-size: 1.6rem; margin: 0 0 .25rem; }
   h2 { font-size: 1.1rem; margin: 0 0 .75rem; }
+  h3 { font-size: 1rem; margin: 1.4rem 0 .25rem; }
   p { margin: .25rem 0 .75rem; }
   .sub { color: var(--soft); margin-bottom: 1.5rem; }
   section { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
@@ -33,9 +34,9 @@
            background: var(--act); color: #fff; cursor: pointer; }
   button.quiet { background: transparent; color: var(--act); }
   button:disabled { opacity: .45; cursor: default; }
-  button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid var(--act); outline-offset: 2px; }
+  button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid var(--act); outline-offset: 2px; }
   label { display: block; margin: .6rem 0 .2rem; font-weight: 600; }
-  input, select { font: inherit; width: 100%; padding: .45rem .6rem; border: 1px solid var(--line);
+  input, select, textarea { font: inherit; width: 100%; padding: .45rem .6rem; border: 1px solid var(--line);
                   border-radius: 7px; background: var(--bg); color: var(--ink); }
   .check { display: flex; gap: .5rem; align-items: flex-start; font-weight: 400; }
   .check input { width: auto; margin-top: .3rem; }
@@ -44,6 +45,9 @@
   pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 20rem; overflow: auto; font-size: .85rem;
         background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: .6rem; margin: .6rem 0 0; }
   .hint { color: var(--soft); font-size: .9rem; }
+  textarea { resize: vertical; }
+  #reporttext { font: .85rem/1.45 ui-monospace, Consolas, monospace; }
+  a { color: var(--act); }
   #busynote { position: sticky; top: 0; z-index: 1; box-shadow: 0 2px 8px rgba(0, 0, 0, .3); }
   #restartnote { margin: .9rem 0 0; }
   [hidden] { display: none !important; }
@@ -61,6 +65,7 @@
   <section id="jobbox" hidden aria-live="polite">
     <h2 id="jobtitle"></h2>
     <pre id="joboutput"></pre>
+    <div id="jobreport" class="actions" hidden><button class="quiet">Report this problem</button></div>
   </section>
 
   <section>
@@ -147,6 +152,42 @@
     </div>
   </section>
 
+  <section id="report">
+    <h2>Report a problem</h2>
+    <p class="hint">Makes a text with rurbot’s version, your system, the health check and the end of the logs. Your
+      conversations and memory stay out, and names, addresses and keys are hidden where rurbot recognises them. You see
+      it first; nothing is sent until you say so.</p>
+    <label for="said">What happened? (optional)</label>
+    <textarea id="said" rows="3" maxlength="5000"></textarea>
+    <div class="actions"><button id="reportbtn">Show the report</button></div>
+    <div id="reportbox" hidden>
+      <label for="reporttext">The whole report. Look it over; you can change it or delete parts</label>
+      <textarea id="reporttext" rows="16" spellcheck="false"></textarea>
+      <div class="actions">
+        <button id="githubbtn">Report it on GitHub</button>
+        <button id="emailbtn" class="quiet">Send it by email</button>
+        <button id="savebtn" class="quiet">Save it as a file</button>
+      </div>
+      <p class="hint">GitHub needs an account there, and everyone can read what you post.<span id="emailhint"> An email is
+        read only by rurbot’s maintainers.</span></p>
+      <div id="sendbox">
+        <h3>For invited testers</h3>
+        <p id="nottester" class="hint">Sending a report straight to rurbot’s maintainers isn’t a public feature yet. We’re trying it out
+          with a few testers we invited personally. Everyone else: please use GitHub<span id="oremail"> or email</span>,
+          with the buttons above.</p>
+        <p id="istester" class="hint">You’re one of the testers we invited, and your code is saved: you can send this straight
+          to rurbot’s maintainers, and only they can read it. It isn’t a public feature yet, so please keep your code to
+          yourself.</p>
+        <div id="codebox">
+          <label for="code">Your tester code (rurbot remembers it)</label>
+          <input id="code" autocomplete="off" spellcheck="false" placeholder="rurbot-tester-…">
+        </div>
+        <div class="actions"><button id="sendbtn" class="quiet">Send as a tester</button></div>
+      </div>
+    </div>
+    <p id="reportnote" class="note" role="status" hidden></p>
+  </section>
+
   <div class="actions">
     <button id="openapp">Open the app</button>
     <button id="close" class="quiet">Close Repair</button>
@@ -187,7 +228,8 @@ async function api(path, body) {
 
 // A button that can't be used always says why: without a reason it looks broken.
 function busy(what, restarting) {
-  document.querySelectorAll("button").forEach(b => { if (b.id !== "close") b.disabled = !!what; });
+  // a job that hangs is worth a report too
+  document.querySelectorAll("button").forEach(b => { if (b.id !== "close" && !b.closest("#report")) b.disabled = !!what; });
   $("busynote").textContent = what ? what + ". The buttons work again as soon as that has finished." : "";
   $("busynote").hidden = !what;
   const why = restarting ? "rurbot is restarting. This can take a few minutes."
@@ -206,6 +248,7 @@ function showJob(j) {
   $("jobtitle").textContent = j.state === "running" ? j.label + "…"
     : j.label + (j.state === "done" ? ": done" : ": didn’t work" + (j.message ? " (" + j.message + ")" : ""));
   $("joboutput").textContent = (j.output || "").trim().split("\n").slice(-40).join("\n");
+  $("jobreport").hidden = j.state !== "failed";
   if (running && !timer) timer = setInterval(follow, 1500);
 }
 
@@ -258,6 +301,9 @@ function render() {
     ? `Version ${data.update.version} (${data.update.commit.slice(0, 12)}) is ready. rurbot saves a way back first.`
     : "No update is waiting.";
   $("applybtn").hidden = !data.update.available;
+  $("sendbox").hidden = !data.can_send_report;
+  $("emailbtn").hidden = $("emailhint").hidden = $("oremail").hidden = !data.report_email;
+  showTester(data.is_tester);
   showJob(data.job);
 }
 
@@ -327,6 +373,50 @@ $("openapp").addEventListener("click", async () => {
   if (problem) showError(problem);  // load() clears the message box
   else $("opennote").hidden = false;
 });
+function reportNote(...parts) { $("reportnote").replaceChildren(...parts); $("reportnote").hidden = !parts.length; }
+// Runs one step of the report; its button says what is going on, and problems appear next to it.
+async function reportStep(button, doing, step) {
+  const label = button.textContent;
+  const all = document.querySelectorAll("#report button");
+  reportNote(); button.textContent = doing; all.forEach(b => { b.disabled = true; });
+  try { await step(); } catch (e) { reportNote(e.message); }
+  button.textContent = label; all.forEach(b => { b.disabled = false; });
+}
+function showTester(yes) { $("codebox").hidden = $("nottester").hidden = yes; $("istester").hidden = !yes; }
+$("jobreport").addEventListener("click", () => { $("report").scrollIntoView({ behavior: "smooth" });
+  $("said").focus({ preventScroll: true }); });
+$("reportbtn").addEventListener("click", () => reportStep($("reportbtn"), "Gathering… (a few seconds)", async () => {
+  $("reporttext").value = (await api("/api/report", { said: $("said").value })).text;
+  $("reportbox").hidden = false;
+}));
+$("said").addEventListener("input", () => {  // or the shown report would go out without these words
+  if ($("reportbox").hidden) return;
+  $("reportbox").hidden = true;
+  reportNote("Press “Show the report” again, so that your new words are in it. If you had changed the report itself, please do that again too.");
+});
+$("sendbtn").addEventListener("click", () => reportStep($("sendbtn"), "Sending…", async () => {
+  showTester(false);  // if it fails, another code can be entered
+  const r = await api("/api/report-send", { text: $("reporttext").value, code: $("code").value });
+  showTester(true); $("code").value = "";
+  $("reportbox").hidden = true; $("said").value = "";
+  reportNote("Thank you. Your report is " + r.number + ".");
+}));
+$("savebtn").addEventListener("click", () => reportStep($("savebtn"), "Saving…", async () => {
+  reportNote("Saved as " + (await api("/api/report-save", { text: $("reporttext").value })).file);
+}));
+$("githubbtn").addEventListener("click", () => reportStep($("githubbtn"), "Preparing…", async () => {
+  const text = $("reporttext").value;
+  const file = (await api("/api/report-save", { text })).file;
+  const { url } = await api("/api/report-github", { said: $("said").value, text });
+  reportNote("1. ", el("a", { href: url, target: "_blank", rel: "noreferrer" }, "Open the form on GitHub"),
+    ", already partly filled in. 2. Drag the file " + file + " into it. 3. Send the form.");
+}));
+$("emailbtn").addEventListener("click", () => reportStep($("emailbtn"), "Preparing…", async () => {
+  const file = (await api("/api/report-save", { text: $("reporttext").value })).file;
+  const to = data.report_email;
+  reportNote("1. ", el("a", { href: "mailto:" + to + "?subject=" + encodeURIComponent("Problem with rurbot") }, "Write an email to " + to),
+    ". 2. Attach the file " + file + ". 3. Send it.");
+}));
 $("close").addEventListener("click", async () => {
   try { await api("/api/close", {}); } catch (e) { /* already closed */ }
   document.body.replaceChildren(el("main", {}, el("p", {}, "rurbot Repair is closed. You can close this tab.")));

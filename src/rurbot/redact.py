@@ -30,6 +30,7 @@ _TOKEN_PATTERNS: list[tuple[str, str]] = [
     ("pypi_token", r"pypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{20,}"),
     ("hindsight_key", r"hsk_(?:sys_)?[0-9a-f]{32}(?:_[0-9a-f]{8,})?"),
     ("jwt", r"eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"),
+    ("rurbot_tester", r"rurbot-tester-[a-z2-7]{24}"),
     ("telegram_bot", r"\b\d{8,10}:AA[A-Za-z0-9_-]{33}\b"),
 ]
 

@@ -1,9 +1,13 @@
 # SPDX-FileCopyrightText: 2026 rurbot contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The app launcher works for any name and folder, and rurbot says the app opened only when it did."""
+import hashlib
 import json
 import subprocess
 import sys
+import tarfile
+import types
+from pathlib import Path
 
 import pytest
 
@@ -230,3 +234,71 @@ def test_opening_the_app_on_windows_brings_the_assistants_folder_back(paths, tmp
     monkeypatch.setattr(desktop.subprocess, "Popen", lambda *a, **k: None)
     desktop.launch(paths)
     assert (tmp_path / "rurbot-files").is_dir()
+
+
+@pytest.mark.parametrize(("system", "size"), [("linux", "150 MB"), ("windows", "180 MB")])
+def test_the_installer_says_how_large_the_app_is_on_this_system(paths, monkeypatch, capsys, system, size):
+    monkeypatch.setattr(desktop.platform_info, "system", lambda: system)
+    monkeypatch.setattr(desktop.hermes, "config_set", lambda *a, **k: None)
+    monkeypatch.setattr(desktop, "_source", lambda b, commit: ("https://example.invalid/app.tar.gz", "0" * 64))
+
+    def stop(*a, **k):
+        raise RuntimeError("far enough")
+    monkeypatch.setattr(desktop.download, "fetch", stop)
+    with pytest.raises(RuntimeError, match="far enough"):
+        desktop.install(paths, {}, {"hermes": {"commit": "a" * 40}})
+    assert f"about {size} download" in capsys.readouterr().out
+
+
+def _build(tmp_path, monkeypatch, content):
+    """A downloaded app whose program holds `content`; install() is pointed at it. Returns what installs it."""
+    src = tmp_path / "build" / "rurbot-desktop-x"
+    src.mkdir(parents=True, exist_ok=True)
+    desktop.app_binary(src).write_text(content)
+    archive = tmp_path / "app.tar.gz"
+    with tarfile.open(archive, "w:gz") as tf:
+        tf.add(src, arcname=src.name)
+    monkeypatch.setenv("RURBOT_DESKTOP_ARTIFACT", str(archive))
+    monkeypatch.setenv("RURBOT_DESKTOP_SHA256", hashlib.sha256(archive.read_bytes()).hexdigest())
+
+
+@pytest.fixture
+def windows_app(paths, monkeypatch):
+    """install() as on Windows, without menu entries; `app.open` makes its folder as immovable as an open app's."""
+    app = types.SimpleNamespace(open=False, st={"hermes": {"commit": "a" * 40}})
+    monkeypatch.setattr(desktop.platform_info, "system", lambda: "windows")
+    monkeypatch.setattr(desktop, "_running", lambda p: app.open)
+    monkeypatch.setattr(desktop.hermes, "config_set", lambda *a, **k: None)
+    for name in ("_write_launcher", "_write_menu_entry", "quiet_hermes_guidance", "set_display_name"):
+        monkeypatch.setattr(desktop, name, lambda *a, **k: None)
+    move = Path.rename
+
+    def rename(self, target):
+        if app.open and self.parent == desktop.root(paths) and desktop.app_binary(self).exists():
+            raise PermissionError(13, "Access is denied", str(self))
+        return move(self, target)
+    monkeypatch.setattr(Path, "rename", rename)
+    return app
+
+
+def test_an_open_app_on_windows_doesnt_stop_the_update(paths, tmp_path, monkeypatch, windows_app):
+    text = lambda: desktop.app_binary(desktop.current(paths, windows_app.st)).read_text()  # noqa: E731
+    _build(tmp_path, monkeypatch, "old")
+    assert desktop.install(paths, {}, windows_app.st) and text() == "old"
+    old = desktop.current(paths, windows_app.st)
+    windows_app.open = True
+    _build(tmp_path, monkeypatch, "new")
+    assert desktop.install(paths, {}, windows_app.st) and text() == "new"
+    assert desktop.app_binary(old).read_text() == "old"  # the open one still has all its files
+    windows_app.open = False
+    monkeypatch.setattr(desktop, "_source", lambda b, commit: ("https://example.invalid/", None))  # nothing to download
+    assert desktop.install(paths, {}, windows_app.st) and text() == "new"
+    assert [d for d in desktop.root(paths).iterdir() if d.is_dir()] == [desktop.current(paths, windows_app.st)]
+
+
+def test_a_closed_app_keeps_its_folder_name(paths, tmp_path, monkeypatch, windows_app):
+    for content in ("old", "new"):
+        _build(tmp_path, monkeypatch, content)
+        desktop.install(paths, {}, windows_app.st)
+    assert desktop.current(paths, windows_app.st) == desktop.root(paths) / ("a" * 12)  # 0.1.0a7 looks only there
+    assert desktop.app_binary(desktop.current(paths, windows_app.st)).read_text() == "new"
