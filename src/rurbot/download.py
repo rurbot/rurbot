@@ -34,8 +34,11 @@ RETRY_STATUS = {408, 425, 429, 500, 502, 503, 504}
 
 def fetch(url: str, dest: Path, sha256: str | None = None, timeout: float = 600, attempts: int = 4) -> Path:
     """Download url to dest atomically; verify sha256 when given. Dropped connections and "try again
-    later" answers (429, 5xx) are retried with growing pauses (honouring Retry-After, up to a minute)."""
+    later" answers (429, 5xx) are retried with growing pauses (honouring Retry-After, up to a minute).
+    A file that is already there with the right checksum is used as it is."""
     import time
+    if sha256 and dest.is_file() and sha256_file(dest) == sha256.lower():
+        return dest
     last: Exception | None = None
     for attempt in range(attempts):
         try:

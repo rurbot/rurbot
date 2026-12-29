@@ -3,7 +3,7 @@
 
 """Thin Hindsight HTTP client: only the endpoints rurbot's memory substrate needs.
 
-Verified against Hindsight 1.3.3 on 2026-12-20."""
+Verified against Hindsight 1.4.1 on 2026-12-29."""
 
 from __future__ import annotations
 

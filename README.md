@@ -15,7 +15,7 @@ rurbot is a thin layer over open-source parts:
 - [Hindsight](https://github.com/vectorize-io/hindsight): long-term memory.
 - A memory folder you own: plain text files with their history in git.
 
-> **Early test version (0.1.0a9).** Try it with data you can afford to lose, and don't rely on it as
+> **Early test version (0.1.0a10).** Try it with data you can afford to lose, and don't rely on it as
 > your only copy of anything. Reviews before this release found ways to lose data and incomplete recovery. The ones
 > we know of are fixed or the feature is switched off, but there may be more. On Linux it was tested in fresh
 > containers, and one user so far has it on a physical computer. On Windows it was tested on one virtual computer
@@ -182,8 +182,8 @@ in the conversation.
 | Requests for update and model lists | where you installed from, your AI service and public model catalogs | update check nightly; model lists during setup and model choice |
 
 - **Web search:** with the `search` pack, searches go through DuckDuckGo-style engines (the `ddgs` library) or your
-  SearXNG. If that finds nothing, the assistant can search at DuckDuckGo in its own browser window (`browser` pack). rurbot
-  switches off Hermes' silent change to other search companies.
+  SearXNG. If that search refuses or fails, Hermes tries Exa, Parallel, Firecrawl or Keenable, and those companies then see the
+  search words. If nothing is found, the assistant can search at DuckDuckGo in its own browser window (`browser` pack).
   Pages are read through Firecrawl's free public service, which sees their addresses; the `browser` pack opens
   pages directly.
   Without the pack, Hermes picks a free public service itself (such as Exa, Parallel, Firecrawl or Keenable).
@@ -218,8 +218,9 @@ for web pages.
 
 - **It can read and change:** its own `rurbot-files` folder, your memory pages, its own scratch folder, and
   folders you share with it.
-- **It can only read:** system programs and system settings, rurbot's memory folder, and programs you installed
-  in `~/.local/bin` or with `uv`.
+- **It can only read:** system programs and system settings, rurbot's memory folder, files you attach to a message or send
+  through a messenger, its own saved results (pictures it made, long web pages, long command results, also from earlier
+  chats), the skills that come with Hermes, and programs you installed in `~/.local/bin` or with `uv`.
 - **It cannot open** the rest of your files. That includes your SSH keys and rurbot's settings and AI keys.
 - It cannot use `sudo`, and it cannot control system services or Docker.
 - **The browser window** has its own profile, apart from your own browser. The assistant can use every site you sign in to
@@ -252,8 +253,9 @@ unless you accept that.
 
 ### Questions before it acts
 
-- **It asks you first** for things such as: installing an update, turning on or writing a skill, a task that
-  runs later, a new connection or add-on, seeing your screen and using mouse and keyboard, adding or removing a
+- **It asks you first** for things such as: installing an update, turning on a skill it wrote, a task that
+  runs later (a reminder you ask for yourself, which only writes to you, may be saved without a question), a new connection
+  or add-on, seeing your screen and using mouse and keyboard, adding or removing a
   pack, sharing a folder, changing where backups go, undoing a change, and starting a project page. No answer
   counts as "no".
 - **It does this without asking:** saving names, language, time zone, voice, your rules, the backup time and
@@ -261,8 +263,8 @@ unless you accept that.
   can also edit your memory pages.
 - **It cannot do these at all, only you can:** uninstall or reinstall rurbot, change the AI service, restore a
   backup, go back to an earlier version, or switch off approvals.
-- "Always allow" for a skill, a scheduled task or screen control covers all later actions of that kind. For
-  rurbot's own commands it covers only the exact same command.
+- "Always allow" for new scheduled tasks or for seeing or using your screen covers all later actions of that kind. For a skill
+  and for rurbot's own commands it covers only the exact same one.
 - For ordinary commands, Hermes' "smart" mode lets an AI model decide whether to ask you.
 - **The questions catch mistakes. They are not a wall.** A hostile web page, email or file could still try to
   talk the assistant into harm with what it can reach. Be careful about what you let it read.

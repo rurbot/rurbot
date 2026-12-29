@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import difflib
 import hashlib
+import importlib.util
 import json
 import re
 import shutil
@@ -19,7 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from . import datarepo, hermes, redact, runner
+from . import bundle, datarepo, hermes, redact, runner
 from .paths import Paths
 from .proc import RurbotError
 
@@ -118,12 +119,69 @@ def status(paths: Paths) -> str:
     return "\n".join(lines)
 
 
+def _learned():
+    """What the plugin knows about the skills the assistant wrote (one reader, used here and inside Hermes)."""
+    spec = importlib.util.spec_from_file_location("rurbot_learned", bundle.data_file("hermes-plugin") / "learned.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def find_learned(paths: Paths, name: str | None) -> list[dict[str, Any]] | None:
+    """The waiting skills behind an answer like 1a2b3c4d,5e6f7a8b. None = that's the name of a proposal."""
+    known = _learned()
+    if not name or not known.IDS.fullmatch(name):
+        return None
+    recs = known.find(paths.hermes_home, name)
+    if not recs:
+        raise RurbotError(f"no skill {name} is waiting (see `rurbot self skill list`)")
+    return recs
+
+
+def learned_names(recs: list[dict[str, Any]]) -> list[str]:
+    """The skills that exist once these are turned on."""
+    left: dict[str, bool] = {}
+    for step in (s for rec in recs for s in _learned().steps(rec)):
+        left[step["name"]] = step.get("action") != "delete"
+    return [name for name, there in left.items() if there]
+
+
+def _answer_learned(paths: Paths, ident: str, answer: str) -> str:
+    """Hermes turns it on (after its own safety check) or throws it away. '' = done, else its reason."""
+    code = ("import json\nfrom approval.write_approval import get_pending\n"
+            "from hermes_cli.write_approval_commands import handle_pending_subcommand\n"
+            f"said = handle_pending_subcommand('skills', [{answer!r}, {ident!r}])\n"
+            f"print(json.dumps({{'done': get_pending('skills', {ident!r}) is None, 'said': said}}))")
+    try:
+        res = json.loads(hermes._hermes_py(paths, code) or "{}")
+    except ValueError:
+        res = {}
+    return "" if res.get("done") else str(res.get("said") or "Hermes gave no answer").split("Failed:")[-1].strip()
+
+
+def turn_on_learned(paths: Paths, recs: list[dict[str, Any]]) -> None:
+    def files() -> dict[Path, bytes]:
+        return {f: f.read_bytes() for f in paths.skills.rglob("*") if f.is_file() and not f.is_symlink()}
+    before = files()
+    why = ""
+    for rec in recs:
+        why = why or _answer_learned(paths, rec["id"], "approve")
+    after = files()
+    for f in before.keys() | after.keys():
+        if before.get(f) != after.get(f):
+            runner.wrote(f, before.get(f), after.get(f))
+    if why:
+        raise RurbotError(why)
+
+
 def list_proposals(paths: Paths) -> str:
     d = proposals_dir(paths)
     names = sorted(p.name for p in d.iterdir() if p.is_dir() and not p.is_symlink() and not p.name.startswith(".")) if d.exists() else []
-    if not names:
+    new = _learned().lines(_learned().waiting(paths.hermes_home))
+    if not names and not new:
         return "no skill proposals waiting"
     out = ["skill proposals waiting for review:"]
+    out += [f"  {line}" for line in new]
     for n in names:
         problems = scan(d / n)
         why = (d / n / "PROPOSAL.md")
@@ -219,6 +277,13 @@ def _accept(paths: Paths, name: str, src: Path, mine: Path, confirm: bool, conte
 def reject(paths: Paths, name: str | None) -> str:
     if not name:
         raise RurbotError("name the proposal to reject")
+    recs = find_learned(paths, name)
+    if recs is not None:
+        for rec in recs:
+            why = _answer_learned(paths, rec["id"], "reject")
+            if why:
+                raise RurbotError(why)
+        return f"{name} rejected"
     src = _proposal(paths, name)
     dest = proposals_dir(paths) / ".rejected" / f"{name}-{datetime.now(timezone.utc):%Y%m%d%H%M%S}"
     dest.parent.mkdir(parents=True, exist_ok=True)

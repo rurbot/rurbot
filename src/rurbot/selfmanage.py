@@ -958,6 +958,17 @@ def _status_note(paths: Paths, key: str, value: Any) -> None:
 def skill_accept(paths: Paths, name: str, contents: str = "") -> str:
     from . import skills
     _require_guard(paths, "turn on a skill")
+    recs = skills.find_learned(paths, name)
+    if recs is not None:
+        names = skills.learned_names(recs)
+
+        def loadable(st):
+            for n in names:
+                skills.loadable(paths, n)
+        change(paths, f"turn on what the assistant learned ({', '.join(names) or 'a skill less'})",
+               lambda st: skills.turn_on_learned(paths, recs), kind="skill", undo={"files": True}, check=loadable)
+        folders = [str(f.parent) for f in paths.skills.rglob("SKILL.md") if f.parent.name in names]
+        return "done; it works from the next chat on" + (f". Its files are in {', '.join(folders)}" if folders else "")
 
     def fn(st):
         skills.accept(paths, st, name, confirm=False, contents=contents)

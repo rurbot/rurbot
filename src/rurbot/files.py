@@ -16,7 +16,8 @@ from pathlib import Path
 
 
 def replace_file(new: str | Path, path: Path) -> None:
-    """os.replace, also where another program is just reading the old file: Windows refuses until it has finished."""
+    """os.replace, also where another program is just reading the old file: Windows refuses until it has finished.
+    Also moves a folder to a new name; the database's is refused for a moment after the database stopped."""
     for _ in range(100 if os.name == "nt" else 0):
         try:
             return os.replace(new, path)

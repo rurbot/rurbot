@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import processes, schedule
 from . import state as state_mod
-from .files import delete_folder
+from .files import delete_folder, replace_file
 from .paths import Paths
 from .proc import RurbotError, ok, say, step, warn
 from .service import ServiceManager
@@ -97,7 +97,7 @@ def run(paths: Paths, keep_data: bool = True) -> int:
         # the memory server wasn't answering, so the newest memories may be only in its database: keep it
         from datetime import datetime, timezone
         kept = paths.home / f"memory-database-kept-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"
-        paths.hs_pgdata.rename(kept)
+        replace_file(paths.hs_pgdata, kept)
     doomed = [paths.hermes_home, paths.hindsight, paths.bin, paths.packs, paths.home / "cache", paths.run,
               paths.home / "skills-bundled", paths.home / "skills-packs",
               paths.home / "browser"]  # sign-ins to sites, in the assistant's browser

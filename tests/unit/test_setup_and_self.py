@@ -159,6 +159,28 @@ def test_setup_list_json(capsys):
     assert data[0]["id"] == "chatgpt" and all("label" in d for d in data)
 
 
+def test_searching_may_use_another_company_when_the_first_refuses():
+    from rurbot import hermes, state
+    st = state.load(Path("/nonexistent/rurbot.toml"))
+    assert hermes.desired_settings(st)["web.keyless_rescue"] is True  # True, not left out: older ones saved False
+
+
+def test_word_excel_and_pdf_parts_come_with_the_installation(tmp_path, monkeypatch, capsys):
+    from rurbot import hermes
+    from rurbot.paths import Paths
+    calls = []
+    monkeypatch.setattr(hermes, "hermes", lambda p, *a, **k: calls.append(a))
+    hermes.add_office_tools(Paths(tmp_path))
+    assert calls == [("pm", "install", "--extra", "documents", "--extra", "documents-pdf")]
+
+    def offline(*a, **k):
+        raise hermes.RurbotError("no connection")
+    monkeypatch.setattr(hermes, "hermes", offline)
+    hermes.add_office_tools(Paths(tmp_path))  # the rest of the installation goes on
+    said = capsys.readouterr()
+    assert "Word" in said.out + said.err and "Repair" in said.out + said.err
+
+
 def test_policy_keeps_hard_denies_only():
     from rurbot import hermes
     deny = hermes.load_policy()["deny"]["patterns"]

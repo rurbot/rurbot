@@ -49,3 +49,20 @@ def test_the_shell_installer_stops_before_downloading(tmp_path):
                         env={"PATH": f"{fake}:/usr/bin:/bin", "HOME": str(tmp_path)})
     assert cp.returncode == 1 and "only 4.1 GB free" in cp.stderr and "Free up 3.9 GB" in cp.stderr
     assert not (tmp_path / ".local").exists()  # nothing was downloaded or installed
+
+
+@pytest.mark.parametrize("kept,asks", [(b"the same file", False), (b"another version", True)])
+def test_a_file_that_is_already_here_and_checked_isnt_downloaded_again(tmp_path, monkeypatch, kept, asks):
+    """An update stopped because GitHub refused (HTTP 429) an installer that lay in the cache with the right checksum."""
+    import hashlib
+
+    from rurbot import download
+    asked = []
+    monkeypatch.setattr(download, "_fetch_once", lambda url, dest, *a: asked.append(url) or dest)
+    dest = tmp_path / "installer.ps1"
+    dest.write_bytes(kept)
+    want = hashlib.sha256(b"the same file").hexdigest()
+    assert download.fetch("https://example.org/i.ps1", dest, want.upper()) == dest
+    assert bool(asked) == asks
+    download.fetch("https://example.org/i.ps1", dest)  # nothing to check it against: always fresh
+    assert len(asked) == asks + 1

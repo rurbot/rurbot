@@ -15,15 +15,15 @@ and described in [CHANGELOG.md](CHANGELOG.md) once users have had time to update
 
 ## Supported versions
 
-rurbot is in alpha (0.1.0a9). It has had more testing on Linux than on Windows. Only the latest release on the `stable` branch gets fixes.
+rurbot is in alpha (0.1.0a10). It has had more testing on Linux than on Windows. Only the latest release on the `stable` branch gets fixes.
 
 ## What rurbot does and doesn't protect against
 
 **The lock.** The assistant's commands, code, file tools, browser helper and Chromium are started under a Linux
 Landlock and seccomp lock (`src/rurbot/data/hermes-plugin/lock.py` and `box.py`). They can change the
 assistant's `~/rurbot-files` folder, the wiki, proposals, its own scratch folder and folders the user shared.
-They can read system directories, rurbot's data folder, rurbot's skills, Hermes' tool folders, `~/.local/bin`
-and uv's folder. Local (Unix) sockets are refused, except for the browser helper and Chromium. The helper may also
+They can read system directories, rurbot's data folder, the skills of rurbot and Hermes, the folders where Hermes keeps files
+you attach to a message or send through a messenger, the assistant's own results that Hermes saved (from all chats), Hermes' tool folders, `~/.local/bin` and uv's folder. Local (Unix) sockets are refused, except for the browser helper and Chromium. The helper may also
 read Hermes' own browser and tool code, and Chromium may write to `/proc`, where it sets up its own sandbox for web
 pages. To show its window, Chromium may also read the key to your screen (`XAUTHORITY`) and reach sockets that have no
 file, which the X screen uses. The lock needs Linux
@@ -65,6 +65,9 @@ can in the end do what you can.
 
 - rurbot's own commands reach the assistant only through the `rurbot` tool, where each is free, asks, or is
   refused. They run outside the lock.
+- Skills the assistant writes stay in Hermes' waiting list and do nothing until you agree. The question shows the beginning of
+  the text. Hermes' own check then looks for dangerous patterns; it reads text and can be fooled.
+- With the lock on, commands that name keys or settings lead to no question, because Linux refuses them those files.
 - Other shell commands follow Hermes' "smart" approval mode, where an AI model decides whether to ask you.
 - Removing secrets from memory files and logs works by pattern matching and can miss some.
 - AI-service keys are stored on your computer in files only your account can read, not encrypted. Backups contain

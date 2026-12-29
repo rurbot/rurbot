@@ -348,6 +348,15 @@ def test_an_update_never_stops_the_gateway_somebody_uses(paths, updated, used_by
     assert done == []
 
 
+def test_a_gateway_never_goes_on_over_the_files_of_another_hermes(paths, updated):
+    """Hermes 1.0.8 went on over the files of 1.1.2: the open app got no answers any more, and the update's own check hung."""
+    done, now = updated
+    now["open"] = True
+    (paths.run / "gateway.spec").write_text("x")
+    panel.after_update(paths, state_mod.load(paths.state_file), replaced=True)
+    assert done == ["old gateway stopped", "always-on started"]  # the open app starts a new one
+
+
 def test_a_gateway_that_does_not_restart_is_no_reason_to_undo_an_update(paths, updated, monkeypatch, capsys):
     from rurbot.packs import always_on
 

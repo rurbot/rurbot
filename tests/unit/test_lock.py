@@ -6,6 +6,7 @@ at what happened on disk."""
 
 import importlib.util
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -91,6 +92,16 @@ def test_other_programs_secrets_and_privileges_stay_out_of_reach(box):
         assert "NoNewPrivs:\t1" in box("cat", "/proc/self/status").stdout
     finally:
         other.communicate(b"\n")
+
+
+@pytest.mark.parametrize("python", [sys.executable, "python3.14"])
+def test_the_lock_needs_no_file_of_python_once_it_is_closed(python, tmp_path):
+    """rurbot's own git gets no access to Python's files, and Hermes starts it with its own, newer Python."""
+    if not shutil.which(python):
+        pytest.skip("this Python is not installed here")
+    system = [a for p in ("/usr/bin", "/bin", "/lib", "/lib64", "/usr/lib/x86_64-linux-gnu", "/etc") for a in ("--ro", p)]
+    done = subprocess.run([python, "-I", "-S", str(LOCK), *system, "--", "/bin/echo", "ran"], capture_output=True, text=True)
+    assert done.stdout.strip() == "ran", done.stderr
 
 
 def test_nothing_runs_when_the_lock_cannot_be_set_up(box, monkeypatch, capsys):

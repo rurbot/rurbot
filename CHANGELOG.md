@@ -4,6 +4,28 @@ SPDX-License-Identifier: GPL-3.0-or-later
 -->
 # Changelog
 
+## 0.1.0a10
+
+Released on 29 December 2026.
+
+- **Hermes 1.1.2 and Hindsight 1.4.1** (before: 1.0.8 and 1.3.3).
+- **The assistant learns.** When it works out how to do a task you repeat, it writes that down as a skill. The skill waits until
+  you say yes; the question shows what it says. Before, everything it learned by itself was thrown away without a word.
+- **Files you attach can be opened by programs** (Linux). The lock hid them, so Word, Excel and PDF files in a chat couldn't be
+  read. The assistant can read them now, but not change them. The same goes for the skills that come with Hermes, whose
+  programs didn't run before.
+- **The assistant can open its own saved results again**: pictures it made, long web pages, long command results. So it can put
+  a picture it made into a document. On Linux the lock hid them; on Windows it asked first.
+- The parts for Word, Excel, PowerPoint and PDF files are installed with rurbot.
+- **Searching goes on when DuckDuckGo refuses.** Hermes then tries Exa, Parallel, Firecrawl or Keenable, without an account.
+- Python programs that use several processes work inside the lock (Linux).
+- Fewer questions: rurbot no longer asks where Hermes asks by itself or where the lock already decides.
+- **Your own changes to a memory page are saved again before the assistant edits that page** (Linux). In 0.1.0a9 this failed
+  without a message, so only the nightly version was there.
+- Updates that change Hermes or the memory engine stop the old programs first. Such an update can't be started from a chat;
+  rurbot Repair does it.
+- Going back to the version before no longer stops halfway on Windows.
+
 ## 0.1.0a9
 
 Released on 29 December 2026.

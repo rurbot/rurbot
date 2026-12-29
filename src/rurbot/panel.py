@@ -327,12 +327,13 @@ def restart(paths: Paths, st: dict[str, Any]) -> int:
     return 0
 
 
-def after_update(paths: Paths, st: dict[str, Any]) -> None:
+def after_update(paths: Paths, st: dict[str, Any], replaced: bool = False) -> None:
     """Hermes' gateway outlives the app and would go on with the version from before. It ends here, unless the app
-    or the chat that asked for the update is using it: then "Restart rurbot" does it."""
+    or the chat that asked for the update is using it: then "Restart rurbot" does it. `replaced`: Hermes' own files are
+    another version's now, so it can't go on in any case; an open app starts a new one."""
     from . import desktop, restore
     from .packs import always_on
-    if desktop._running(paths) or restore.inside_background(paths):
+    if restore.inside_background(paths) or (desktop._running(paths) and not replaced):
         return
     try:
         restore._stop_background(paths)

@@ -64,6 +64,18 @@ def inside_background(paths: Paths) -> bool:
     return pid in gateways
 
 
+def replaces_hermes(paths: Paths, commit: str) -> bool:
+    """Will Hermes' files become another version's? A gateway that goes on over them mixes both and stops answering, so it
+    has to end. A chat's own update can't do that (it runs inside the gateway): refused before anything changes."""
+    from . import hermes
+    if hermes.installed_commit(paths) in ("", commit):
+        return False
+    if inside_background(paths):
+        raise RurbotError("this version brings another Hermes, the program that answers in this chat, so it can't be "
+                          "installed from a chat. Open rurbot Repair (in the computer's menu) and choose it there")
+    return True
+
+
 def _hermes_running(paths: Paths) -> bool:
     """Something the person is using: the app's window, or a chat in a terminal. A chat is Hermes' own Python; its
     browser and other helpers can stay after it, and what the background service started is no chat either."""

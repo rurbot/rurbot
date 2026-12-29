@@ -23,6 +23,7 @@ import tomllib
 from pathlib import Path
 
 LOCK = Path(__file__).with_name("lock.py")
+LOCKED_PYTHON = Path(__file__).with_name("locked")  # what Python needs to know in there, see the file in it
 HIDDEN = {"creationflags": 0x08000000} if os.name == "nt" else {}  # no black window for a program we start on Windows
 SYSTEM = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/opt", "/snap", "/nix", "/proc", "/sys",
           "/run/systemd/resolve", "/run/resolvconf", "/var/lib/dpkg", "/var/lib/rpm", "/var/lib/pacman", "/var/lib/snapd")
@@ -86,11 +87,20 @@ def own_pages(home: Path) -> list[str]:
     return [str(home / "data" / "wiki"), str(home / "data" / "proposals")]
 
 
+# Where Hermes keeps the files the user attaches to a message in the app or sends through a messenger, and its own skills
+ATTACHED = ("attachments", "images", "composer-pastes", "uploads", "image_cache", "audio_cache", "video_cache", "document_cache",
+            "cache/images", "cache/audio", "cache/videos", "cache/documents")
+# The assistant's own results, kept by Hermes, which names the file to it: pictures and videos it made, long pages, long
+# results of commands and tools, what its helpers reported
+RESULTS = ("cache/generated", "cache/screenshots", "cache/web", "cache/terminal-output", "cache/exec", "cache/spillover",
+           "cache/pruned", "cache/delegation")
+
+
 def allowed(home: Path) -> tuple[list[str], list[str]]:
     """(read only, read and change). Read again for every command, so a folder taken back is gone at once."""
     user = Path.home()
-    ro = [*SYSTEM, sys.prefix, sys.base_prefix, str(LOCK), str(home / "data"), str(home / "skills-bundled"),
-          str(home / "skills-packs"), str(home / "hermes" / "tools"), str(home / "hermes" / "installs"),
+    ro = [*SYSTEM, sys.prefix, sys.base_prefix, str(LOCK), str(LOCKED_PYTHON), str(home / "data"), str(home / "skills-bundled"),
+          str(home / "skills-packs"), *(str(home / "hermes" / p) for p in ("tools", "installs", "skills", *ATTACHED, *RESULTS)),
           str(user / ".local" / "bin"), str(user / ".local" / "share" / "uv")]
     rw = [*DEVICES, str(workspace(home)), str(home / "assistant"), *own_pages(home)]
     for mode, path in shared(home):
@@ -117,6 +127,8 @@ def prefix(home: Path, *, extra_ro: tuple[str, ...] = (), extra_rw: tuple[str, .
     for p in (*rw, *extra_rw):
         args += ["--files" if p in plain else "--rw", p]
     args += ["--env", f"HOME={own}", "--env", f"TMPDIR={scratch}"]
+    if not sockets:
+        args += ["--python", str(LOCKED_PYTHON)]
     return (*args, *(["--sockets"] if sockets else []), *(["--screen"] if screen else []), "--")
 
 
@@ -164,7 +176,6 @@ def outside(home: Path, raw: str) -> bool:
     except (OSError, ValueError, RuntimeError):
         return False
     ro, rw = allowed(home)
-    ro += [str(home / "hermes" / "cache"), str(home / "hermes" / "image_cache"), str(home / "hermes" / "audio_cache")]
     return not any(f.is_relative_to(Path(p).resolve()) for p in (*ro, *rw))
 
 
@@ -294,8 +305,11 @@ def environment_text(home: Path) -> str:
              f"You can change files there, in the wiki ({home / 'data' / 'wiki'}) and in folders the user shared:"]
     lines += [f"- {path} ({'read and change' if mode == 'edit' else 'read only'})" for mode, path in shared(home)] \
         or ["- none yet"]
+    lines.append("Files the user attaches, and results of yours that were saved in a file, can be read where they are; to "
+                 "change one, copy it to your files folder first.")
     lines.append("Linux refuses everything else ('Permission denied'), sudo included. For another folder, ask the user "
-                 "and call the rurbot tool: self folder share <folder> [--read-only] [--days N]. Use $TMPDIR, not /tmp.")
+                 "and call the rurbot tool: self folder share <folder> [--read-only] [--days N].")
+    lines.append(f"Your scratch folder is {dirs(home)[1]} ($TMPDIR). /tmp and {home / 'hermes' / 'cache/scratch'} are closed to you.")
     return "\n".join(lines)
 
 

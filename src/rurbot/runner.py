@@ -64,9 +64,13 @@ def writing(path: Path):
         yield
     finally:
         if _tracked:
-            after = _bytes(path)
-            for log in _tracked:
-                log.setdefault(path, []).append((before, after))
+            wrote(path, before, _bytes(path))
+
+
+def wrote(path: Path, before: bytes | None, after: bytes | None) -> None:
+    """Note a write another program made for us (None = no file)."""
+    for log in _tracked:
+        log.setdefault(path, []).append((before, after))
 
 
 def write_env_file(path: Path, values: dict[str, str]) -> None:

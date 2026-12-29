@@ -80,7 +80,6 @@ def _fake_desktop(root: Path) -> Path:
     d = root / "apps" / "desktop"
     files = {
         "index.html": "<head><title>Hermes</title></head>",
-        "src/store/browser-tab-title.ts": "const APP_NAME = 'Hermes'\n",
         "src/lib/machine-label.ts": "export const DEFAULT_AGENT_NAME = 'Hermes'\n",
         "src/components/gateway-connecting-overlay.tsx":
             "  wing: { ...WING.wing, dotSize: 1, widthPct: 42, offsetXPct: 3, offsetYPct: 4 }\n",

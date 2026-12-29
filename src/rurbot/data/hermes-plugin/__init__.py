@@ -39,6 +39,7 @@ def _load(name: str):
 
 box = _load("box")
 spend = _load("spend")
+learned = _load("learned")
 if Path(__file__).with_name("standing.py").is_file():  # standalone copy in Hermes
     standing, redact = _load("standing"), _load("redact")
 else:  # inside the rurbot package
@@ -55,7 +56,7 @@ BLOCK = [
      "the place rurbot installs updates from can only be changed by the user, in a terminal"),
     (r"--yolo\b|\bhermes_yolo", "approvals can't be switched off"),
     (r"approvals\.mode|\bhermes\s+config\s+set\s+approvals", "approval settings can't be changed by the assistant"),
-    (r"\bhermes\s+config\s+set\s+(security|memory|skills\.guard|plugins)",
+    (r"\bhermes\s+config\s+set\s+(security|memory|skills\.(guard|write_approval)|plugins)",
      "security settings can't be changed by the assistant"),
     (r"\bhermes\s+plugins\s+(disable|remove|uninstall|update)\b", "rurbot's plugins can't be switched off by the assistant"),
     (r"\bhermes\s+plugins\s+install\b", "new code plugins need the user"),
@@ -109,8 +110,12 @@ _WRITES = re.compile(r">|\btee\b|\bsed\s+(-[a-z]*\s+)*-[a-z]*i|\bperl\s+-[a-z]*i
 _BULK = re.compile(r"\b(grep|egrep|fgrep)\b[^\n]*\s-[a-z]*[rR]|\b(rg|ag|ack|find|tar|zip|7z|rsync|scp)\b|"
                    r"\bcp\s+-[a-z]*[rRa]|\bcurl\b[^\n]*\s(-d|--data[a-z-]*|-F|--form|-T|--upload-file)\b|\bxargs\b")
 # rurbot's folder itself or the parts holding settings and keys (the wiki in data/ and logs are fine)
-_HOME_TREE = re.compile(r"\.rurbot(/(hermes|secrets|hindsight|state)(/|\b|$)|/?(\s|$|\*))")
-_CD_INTO_HOME = re.compile(r"\b(cd|pushd)\s+\S*\.rurbot(?!/(data|logs)\b)\S*")
+# except the skills and the files the user attached: working with those is ordinary
+_OPEN = rf"hermes/({'|'.join(('skills', *box.ATTACHED))})(?![^/\s])(?!\S*\.\.)"
+# reading its own results is ordinary, changing them isn't
+_RESULTS = re.compile(rf"\.rurbot/hermes/({'|'.join(box.RESULTS)})(?![^/\s])(?!\S*\.\.)")
+_HOME_TREE = re.compile(rf"\.rurbot(/(?!{_OPEN})(hermes|secrets|hindsight|state)(/|\b|$)|/?(\s|$|\*))")
+_CD_INTO_HOME = re.compile(rf"\b(cd|pushd)\s+\S*\.rurbot(?!/(data|logs)\b)(?!/{_OPEN})\S*")
 
 
 def _rurbot_home() -> Path:
@@ -223,14 +228,21 @@ def _file_tool(tool_name: str, args: dict):
         if _is_protected(path) or _is_secret(path):
             return _block("rurbot's own settings are changed with `rurbot self` (it keeps a change log and an undo), "
                           "not edited directly.")
+        if _RESULTS.search(path):
+            return _block("Saved results stay as they are. Copy the file to your files folder and change the copy.")
         if _new_project_page(raw_path):
             return _block("A new project page is started with `rurbot self project add \"<name>\"` once the user "
                           "agreed (it gives the project its id); existing pages can be edited.")
         _version_before_edit(raw_path)
         return None
+    if locked():
+        if box.outside(_rurbot_home(), _as_path(raw_path)):  # Hermes would report an empty file
+            return _block("You have no access to this file or folder. Tell the user, and offer to ask for its folder with "
+                          "the rurbot tool: self folder share <folder> --read-only.")
+        return None
     if tool_name in READ_TOOLS and _is_secret(path):
         return _approve(f"rurbot wants to read a file that holds keys or sign-ins: {path}", "read-secrets")
-    if tool_name in SEARCH_TOOLS and (_is_secret(path) or _HOME_TREE.search(path.rstrip("/") + "/")):
+    if tool_name in SEARCH_TOOLS and (_is_secret(path) or _HOME_TREE.search(_RESULTS.sub("results", path.rstrip("/") + "/"))):
         return _approve(f"rurbot wants to search through its own settings folder, where keys are kept: {path}",
                         "search-settings")
     return None
@@ -285,14 +297,22 @@ def _strings(value) -> list[str]:
     return [s for v in value for s in _strings(v)] if isinstance(value, list) else []
 
 
-# Tools that change what runs later or act outside the lock: (what the prompt says, actions that only look)
+# Tools that change what runs later or act outside the lock: (what the prompt says, actions that need no question of ours).
+# Hermes asks by itself about connections, add-ons and everything that clicks or types.
 _TOOLS_ASK = {
-    "skill_manage": ("write or change one of its skills (instructions it will follow from now on)", ()),
     "cronjob_manage": ("set up or change a task that runs on its own later", ("list", "status", "history")),
-    "manage_connections": ("change what it is connected to", ("list", "status", "search")),
-    "manage_catalog": ("install or change add-ons", ("list", "status", "search")),
-    "computer_use": ("see your screen and use the mouse and keyboard", ()),
+    "computer_use": ("see your screen", ("click", "double_click", "right_click", "middle_click", "drag", "scroll", "type", "key",
+                                         "set_value", "focus_app", "wait")),
 }
+
+
+def _hermes_asks_about_tasks() -> bool:
+    """It does, unless nobody can answer: then it would save the task without asking."""
+    try:
+        from approval.schedule_card import schedule_card_skip_reason
+        return schedule_card_skip_reason(live=True) is None
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _as_path(s: str) -> str:
@@ -313,8 +333,8 @@ def _as_path(s: str) -> str:
 
 def _other_tool(tool_name: str, args: dict):
     if tool_name in _TOOLS_ASK:
-        what, looks = _TOOLS_ASK[tool_name]
-        if str(args.get("action") or "").lower() in looks:
+        what, fine = _TOOLS_ASK[tool_name]
+        if str(args.get("action") or "").lower() in fine or (tool_name == "cronjob_manage" and _hermes_asks_about_tasks()):
             return None
         detail = _show(" ".join(f"{k}={v}" for k, v in args.items() if isinstance(v, (str, int, bool))))
         return _approve(f"rurbot wants to {what}:\n{detail}", tool_name)
@@ -343,7 +363,7 @@ def _other_tool(tool_name: str, args: dict):
             return _approve("rurbot wants to run code in its browser helper that does more than use web pages:\n" +
                             _show(code), "browser-code-" + hashlib.sha256(code.encode()).hexdigest()[:12])
         return None
-    for s in _strings(args):  # pictures, videos and other media are read by Hermes itself, not through the lock
+    for s in _strings({k: v for k, v in args.items() if k != "action"}):  # pictures, videos and other media are read by Hermes itself, not through the lock
         if len(s) < 4096 and "\n" not in s and box.outside(_rurbot_home(), _as_path(s)):
             return _approve(f"rurbot wants to use a file outside the folders you shared: {s}",
                             "file-" + hashlib.sha256(s.encode()).hexdigest()[:12])
@@ -362,6 +382,16 @@ def _own_command(args: dict):
         if not candidate.get("commit") or words[3:] != ["--commit", candidate["commit"]]:
             return _block("Check for updates first, then use self update apply --commit with that exact commit.")
         what = f"install rurbot {candidate['version']}"
+    if words[:3] == ["self", "skill", "accept"] and len(words) > 3:
+        same = learned.by_name(learned.waiting(_rurbot_home() / "hermes")).get(words[3])
+        if same:
+            return _block(f"Name exactly what the user will see: self skill accept {learned.ids(same)}")
+    if words[:3] == ["self", "skill", "accept"] and learned.IDS.fullmatch((words[3:] or [""])[0]):
+        recs = learned.find(_rurbot_home() / "hermes", words[3])
+        if not recs:
+            return _block(f"No skill {words[3]} is waiting; `self skill list` shows the ones that are.")
+        return _approve(f"rurbot wants to turn on something it learned (instructions it will follow from now on):\n"
+                        f"{learned.text(recs)}", f"skill-{words[3]}")
     line = " ".join(words)
     # the key is the exact command: "always allow" covers only the same one again
     return _approve(f"rurbot wants to {what}:\nrurbot {line if len(line) < 1000 else line[:1000] + ' ...'}",
@@ -388,6 +418,8 @@ def guard(tool_name: str = "", args: dict | None = None, **_kw):
             r"(\S*/)?rurbot\s+(self|backup|pack|skills|memory|doctor|update|setup|wiki)\b", cmd):
         return _block("rurbot's own commands don't work in the terminal tool: call the rurbot tool with the words "
                       "after `rurbot`.")
+    if locked():
+        return None  # what comes now keeps commands away from keys and settings; there Linux does that
     text = _paths_text(raw)
     wd = _paths_text(workdir)
     writes = bool(_WRITES.search(_HARMLESS_REDIRECT.sub("", text)))
@@ -403,7 +435,9 @@ def guard(tool_name: str = "", args: dict | None = None, **_kw):
     if _is_protected(paths_seen) and writes:
         return _approve(f"rurbot wants to change its own settings files directly (instead of with `rurbot self`, "
                         f"which keeps an undo):\n{_show(raw)}", "settings-files")
-    in_home_wd = ".rurbot" in wd and not re.search(r"\.rurbot/(data|logs)\b", wd)
+    if not writes:
+        text, wd = _RESULTS.sub("results", text), _RESULTS.sub("results", wd)
+    in_home_wd = ".rurbot" in wd and not re.search(rf"\.rurbot/((data|logs)\b|{_OPEN})", wd)
     if _CD_INTO_HOME.search(text) or in_home_wd:
         return _approve(f"rurbot wants to work inside its own settings folder (instead of using `rurbot self`):\n"
                         f"{_show(raw)}", "settings-folder")
@@ -429,8 +463,8 @@ after `rurbot`: for `rurbot self status` pass ["self", "status"]. These commands
   spending.monthly_limit (US dollars, for AI services that bill per use; never suggest raising it unasked).
 - `rurbot self rule add "<rule>"`, `rurbot self rule list`, `rurbot self rule remove <n>`: the user's standing rules.
 - `rurbot self pack add <name>... --background`, `rurbot self pack remove <name>`, `rurbot self pack list`.
-- `rurbot self skill list` shows skill proposals waiting for review. Tell the user what one does, then
-  `rurbot self skill accept <name> --contents <code>` (the code from the list) turns on exactly that version.
+- `rurbot self skill list` shows skills waiting for the user. Tell them what one does, then `rurbot self skill accept
+  <name> --contents <code>` (the code from the list) turns on exactly that version.
 - `rurbot self update check` / `rurbot self update apply --commit <full commit from check>`; `rurbot self backup set <folder>`;
   `rurbot self backup key-saved` once the user saved their backup recovery key (never read that file).
 - `rurbot memory extract --yes` pulls facts out of conversations stored while memory had no AI service.
@@ -494,6 +528,31 @@ def prompt_section(_session_info=None) -> str:
                "Mention it once, briefly; the user said they will ask when they want it.")
         parts.append("## Upgrade available\n" + how + "\n" + str(up["pending"])[:1200])  # a long note is cut, not `how`
     return "\n\n".join(parts)[:SECTION_MAX]
+
+
+SKILLS_GUIDE = """## Skills you write
+When you work out how to do a task the user will want again, save it with `skill_manage`. It waits until the user agrees
+and does nothing before. Right after saving one in a chat, say in one plain sentence what it does, then run
+`rurbot self skill accept <pending_id>` (with files saved for it: all their ids, joined by commas). That shows it to the
+user, who decides there. If they say no, run `rurbot skills reject <the same ids>`. Never send the user to `/skills`."""
+WAITING = """
+
+These are waiting now, from earlier work; the user doesn't know about them yet. End your first answer in this chat with one
+sentence, on a line of its own, that says what they do and asks whether to turn them on, also when the user asked about
+something else (never in a scheduled task):
+"""
+
+
+def skills_section(_session_info=None) -> str:
+    waiting = learned.lines(learned.waiting(_rurbot_home() / "hermes"))
+    if not waiting:
+        return SKILLS_GUIDE
+    out = SKILLS_GUIDE + WAITING
+    for i, line in enumerate(waiting):
+        if len(out) + len(line) > SECTION_MAX - 80:
+            return out + f"- ... and {len(waiting) - i} more: `rurbot self skill list`"
+        out += line + "\n"
+    return out.rstrip()
 
 
 WEB_GUIDE = """## The web
@@ -730,8 +789,8 @@ def register(ctx):
     reg = getattr(ctx, "register_system_prompt_section", None)
     if reg is None:
         return
-    for sid, fn in (("rurbot.self", prompt_section), ("rurbot.web", web_section), ("rurbot.setup", setup_section),
-                    ("rurbot.canon", canon_section), ("rurbot.projects", projects_section)):
+    for sid, fn in (("rurbot.self", prompt_section), ("rurbot.skills", skills_section), ("rurbot.web", web_section),
+                    ("rurbot.setup", setup_section), ("rurbot.canon", canon_section), ("rurbot.projects", projects_section)):
         try:
             reg(sid, fn, position="after_memory", max_chars=SECTION_MAX)
         except TypeError:

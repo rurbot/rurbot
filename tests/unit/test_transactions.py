@@ -3,6 +3,7 @@
 
 """A change (or its undo) touches only what it owns. Real git, disposable homes."""
 
+import json
 import subprocess
 import sys
 import time
@@ -454,6 +455,82 @@ def test_an_approval_is_for_the_exact_contents(home):
     with pytest.raises(RurbotError, match="show the user"):
         sm.skill_accept(home, "garden")
     assert not (home.skills / "garden").exists()
+
+
+def _learned(paths, monkeypatch, write=True, said="Approved 1 skills write(s)."):
+    """A skill the assistant worked out, in two parts. Hermes keeps them in its list, checks and writes them when told."""
+    folder = paths.hermes_home / "pending" / "skills"
+    folder.mkdir(parents=True)
+    parts = {"1a2b3c4d": ("create", "SKILL.md", "---\ndescription: Garden notes.\n---\nUse litres."),
+             "5e6f7a8b": ("write_file", "scripts/water.py", "print(2)")}
+    for at, (ident, (action, _name, text)) in enumerate(parts.items()):
+        (folder / f"{ident}.json").write_text(json.dumps({"id": ident, "summary": "batch(1 ops)", "created_at": at, "payload": {
+            "operations": [{"action": action, "name": "garden", "content": text}]}}))
+    turned_on = []
+
+    def hermes_py(p, code, timeout=90):
+        ident = next(i for i in parts if i in code)
+        if "'reject'" in code or write:
+            (folder / f"{ident}.json").unlink()
+        if "'reject'" in code or not write:
+            return json.dumps({"done": "'reject'" in code, "said": said})
+        f = paths.skills / "productivity" / "garden" / parts[ident][1]
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(parts[ident][2])
+        turned_on.append(ident)
+        return json.dumps({"done": True, "said": said})
+    monkeypatch.setattr(hermes, "_hermes_py", hermes_py)
+    return turned_on
+
+
+def test_a_learned_skill_waits_until_the_user_agrees(home, monkeypatch):
+    from rurbot import skills
+    note = _seed(home)
+    turned_on = _learned(home, monkeypatch)
+    assert "- 1a2b3c4d,5e6f7a8b: garden: Garden notes." in skills.list_proposals(home)
+    checked = []
+    monkeypatch.setattr(skills, "loadable", lambda p, n: checked.append(n))
+    said = sm.skill_accept(home, "5e6f7a8b,1a2b3c4d")
+    assert str(next(home.skills.rglob("SKILL.md")).parent) in said  # else the assistant searches everywhere for its files
+    assert turned_on == ["1a2b3c4d", "5e6f7a8b"] and checked == ["garden"]  # the skill first, then its file
+    assert (home.skills / "productivity" / "garden" / "scripts" / "water.py").read_text() == "print(2)"
+    assert "no skill proposals" in skills.list_proposals(home)
+    assert _git(home, "status", "--porcelain", "--", "skills") == ""  # versioned
+    assert "garden" in sm.history(home)[-1]["summary"]
+    sm.undo(home)
+    assert not list(home.skills.rglob("*.md")) and not list(home.skills.rglob("*.py"))
+    _unrelated_work_intact(home, note)
+
+
+def test_a_learned_skill_hermes_refuses_is_not_turned_on(home, monkeypatch):
+    from rurbot import skills
+    _learned(home, monkeypatch, write=False, said="Approved 0 skills write(s).\nFailed:\n  1a2b3c4d: Security scan blocked it")
+    with pytest.raises(RurbotError, match="Security scan blocked it"):
+        sm.skill_accept(home, "1a2b3c4d,5e6f7a8b")
+    assert "1a2b3c4d,5e6f7a8b" in skills.list_proposals(home) and not (home.skills / "productivity").exists()
+
+
+def test_a_learned_skill_that_does_not_load_is_taken_back(home, monkeypatch):
+    from rurbot import skills
+    turned_on = _learned(home, monkeypatch)
+
+    def broken(p, n):
+        raise RurbotError("not listed")
+    monkeypatch.setattr(skills, "loadable", broken)
+    with pytest.raises(RurbotError, match="put back.*not listed"):
+        sm.skill_accept(home, "1a2b3c4d")
+    assert turned_on and not list(home.skills.rglob("SKILL.md"))
+
+
+def test_a_learned_skill_can_be_turned_down(home, monkeypatch):
+    from rurbot import skills
+    _learned(home, monkeypatch)
+    assert "rejected" in skills.reject(home, "1a2b3c4d,5e6f7a8b")
+    assert "no skill proposals" in skills.list_proposals(home) and not list(home.skills.rglob("*.md"))
+    with pytest.raises(RurbotError, match="waiting"):
+        skills.reject(home, "1a2b3c4d,5e6f7a8b")
+    with pytest.raises(RurbotError, match="waiting"):
+        sm.skill_accept(home, "1a2b3c4d")
 
 
 @pytest.mark.parametrize("name", ["../secrets", "..", ".rejected", "a/b", "/etc"])

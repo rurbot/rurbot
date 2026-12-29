@@ -65,6 +65,8 @@ def install(paths: Paths, bundle: dict[str, Any]) -> str:
     if not venv_python(paths).exists():
         run([uv, "venv", "--python", hs["python"], str(paths.hs_venv)], quiet=True)
         windows.python_finds_runtime(paths, venv_python(paths))
+    else:  # Windows can't replace a running program; elsewhere the old one would go on running over the new files
+        stop(paths)
     from ..packs._common import retry
     retry(lambda: run([uv, "pip", "install", "--python", str(venv_python(paths)), f"{hs['package']}=={want}"],
                       quiet=True, timeout=1800))

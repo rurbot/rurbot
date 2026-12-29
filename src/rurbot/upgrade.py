@@ -25,7 +25,7 @@ from typing import Any
 
 from . import __version__, bundle as bundle_mod, platform_info, release
 from . import state as state_mod
-from .files import delete_folder
+from .files import delete_folder, replace_file
 from .paths import Paths
 from .proc import RurbotError, ok, run, say, step, warn
 
@@ -295,6 +295,7 @@ def apply(paths: Paths, st: dict[str, Any], source: str | None = None,
             raise RurbotError(f"the update on offer changed since it was approved (now rurbot {cand['version']}, "
                               f"bundle {cand['bundle']}); nothing was installed. Check again and ask once more.")
         new_bundle, _ = _bundle_at(src)
+        restore.replaces_hermes(paths, new_bundle["hermes"]["commit"])  # refused from a chat, before anything changes
         pt = make_point(paths, st, f"update to {cand['version']} ({cand['commit'][:12] or cand['bundle']})")
         before = json.loads((pt / "point.json").read_text()).get("memories")
         step(f"installing rurbot {cand['version']}" + (f" (commit {cand['commit'][:12]})" if cand["commit"] else ""))
@@ -338,8 +339,9 @@ def _after_failure(paths: Paths, pt: Path, exc: BaseException) -> int:
 
 # ------------------------------------------------------------------------------ rollback
 def rollback(paths: Paths, st: dict[str, Any], point: str | None = None, automatic: bool = False) -> int:
-    from . import desktop, hermes
+    from . import desktop, hermes, panel, restore
     from .memory import ops, server
+    from .packs import always_on  # noqa: F401  (panel.after_update needs it; the files are another version's by then)
     pts = list_points(paths)
     if not pts:
         raise RurbotError("no rollback points")
@@ -350,6 +352,8 @@ def rollback(paths: Paths, st: dict[str, Any], point: str | None = None, automat
         raise RurbotError("nothing was changed. Close the app first, then go back: on Windows, the version from before "
                           "may not be able to put its own app back while this one is open")
     meta = json.loads((pt / "point.json").read_text())
+    replaced = hermes.installed_commit(paths) != meta["hermes_commit"] if automatic else \
+        restore.replaces_hermes(paths, meta["hermes_commit"])
     step(f"rolling back to {pt.name} (rurbot {meta['rurbot']}, bundle {meta['bundle']})")
     try:  # how much memory there is now: the rollback must not lose any of it
         before_n = server.ensure_running(paths, st, timeout=60).count_memories(st["memory"]["bank"])
@@ -395,7 +399,7 @@ def rollback(paths: Paths, st: dict[str, Any], point: str | None = None, automat
         server.stop(paths)
         aside = paths.hindsight / f"pgdata.rolled-back-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"
         if paths.hs_pgdata.exists():
-            paths.hs_pgdata.rename(aside)
+            replace_file(paths.hs_pgdata, aside)
             say(f"newer memory database kept at {aside}")
     # Always repair-install with the restored program: it puts back what the failed version installed besides
     # the components (the approval guard plugin, rurbot's skills, instructions, services), not only changed versions.
@@ -420,6 +424,8 @@ def rollback(paths: Paths, st: dict[str, Any], point: str | None = None, automat
             cur["memory"]["recovery_needed"] = note
             state_mod.save(paths.state_file, cur)
             raise RurbotError(note)
+    if replaced:  # the version from before doesn't end a gateway that an open app uses
+        panel.after_update(paths, state_mod.load(paths.state_file), replaced=True)
     problems = []
     if hermes.installed_commit(paths) != meta["hermes_commit"]:
         problems.append("Hermes is not at the version from before")

@@ -7,6 +7,8 @@ import datetime
 import importlib.util
 import json
 import subprocess
+import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -184,7 +186,6 @@ def test_a_browser_pack_added_during_a_chat_counts_at_once(plug, monkeypatch):
     """Hermes keeps "in a window or hidden", and when an idle browser closes, from its first conversation on. The pack is
     usually added in a later one, and the window would close while the user signs in."""
     import sys
-    import types
     reread = []
     cloud = types.ModuleType("browser.session_cloud")
     cloud.reset_caches = lambda: reread.append(True)
@@ -207,7 +208,6 @@ def test_a_search_pack_added_during_a_chat_counts_at_once(plug, monkeypatch):
     "ddgs package is not installed" until rurbot restarted, though the pack had just passed its check."""
     import importlib.util
     import sys
-    import types
     moved, there = [], []
     loader = types.ModuleType("hermes_cli.plugins_loader")
     loader.adopt_published_dependencies = lambda: moved.append(True)
@@ -260,7 +260,8 @@ def test_everyday_browsing_never_asks(plug):
                  "from urllib.parse import quote_plus, urlencode\nnew_tab('https://x.org/?' + urlencode({'q': 'a b'}))",
                  "import urllib.parse as up, json\nprint(up.urljoin('https://x.org', '/a'), up.unquote('%20'))",
                  "from datetime import datetime, timedelta\nprint(datetime.now() - timedelta(days=1))",
-                 "js(\"({profile: document.title})\")"):
+                 "js(\"({profile: document.title})\")",
+                 "print(page_list(find='Save'))\nprint(click_ref('kfdqw12'))\nprint(fill_ref('kfdqw13', 'Sofia'))"):
         assert plug.guard("browser_exec", {"code": code}) is None, code
     for code in ("import urllib.request\nurllib.request.urlopen('https://x.org')", "import urllib\nurllib.parse.quote('a')",
                  "import urllib.parse\nurllib.request.urlopen('https://x.org')", "import urllib.parse as up\nup.types.CodeType",
@@ -283,15 +284,231 @@ def test_the_browser_helper_asks_for_more_than_web_pages(plug):
 
 
 @pytest.mark.linux
-def test_tools_that_act_later_or_outside_the_lock_ask(plug, tmp_path):
-    for tool, args in (("skill_manage", {"action": "create", "name": "x"}), ("computer_use", {"action": "click"}),
-                       ("cronjob_manage", {"action": "create", "prompt": "x"}),
-                       ("vision_analyze", {"image_url": str(tmp_path / "Pictures")}),
-                       ("video_analyze", {"video_url": "~/Pictures"})):
+def test_media_tools_ask_for_files_outside_the_shared_folders(plug, tmp_path):
+    for tool, args in (("vision_analyze", {"image_url": str(tmp_path / "Pictures")}), ("video_analyze", {"video_url": "~/Pictures"})):
         assert plug.guard(tool, args)["action"] == "approve", tool
-    assert plug.guard("cronjob_manage", {"action": "list"}) is None
     assert plug.guard("vision_analyze", {"image_url": "https://x.org/a.png"}) is None
     assert plug.guard("web_search", {"query": "/etc is a folder"}) is None
+
+
+def test_hermes_own_questions_are_not_asked_twice(plug, monkeypatch):
+    """Hermes shows its own, better question for these. Two in a row for one thing teach people to click without reading."""
+    card = types.ModuleType("approval.schedule_card")
+    card.schedule_card_skip_reason = lambda **_kw: None
+    monkeypatch.setitem(sys.modules, "approval", types.ModuleType("approval"))
+    monkeypatch.setitem(sys.modules, "approval.schedule_card", card)
+    new_task = {"action": "create", "prompt": "x"}
+    for tool, args in (("cronjob_manage", new_task), ("manage_connections", {"action": "install"}),
+                       ("manage_catalog", {"action": "install"}), ("computer_use", {"action": "click"}),
+                       ("computer_use", {"action": "type", "text": "hello"})):
+        assert plug.guard(tool, args) is None, tool
+    monkeypatch.chdir(Path.home())  # a folder that happens to be called like an action is not a file the tool opens
+    (Path.home() / "install").mkdir()
+    assert plug.guard("manage_connections", {"action": "install"}) is None
+    # Hermes saves a new task without asking when nobody can answer, and shows the assistant the screen without asking
+    assert plug.guard("computer_use", {"action": "capture"})["action"] == "approve"
+    assert plug.guard("computer_use", {"action": "something new"})["action"] == "approve"
+    card.schedule_card_skip_reason = lambda **_kw: "nobody can answer an approval here"
+    assert plug.guard("cronjob_manage", new_task)["action"] == "approve"  # refused, when nobody answers it
+    assert plug.guard("cronjob_manage", {"action": "list"}) is None
+    monkeypatch.delitem(sys.modules, "approval.schedule_card")
+    assert plug.guard("cronjob_manage", new_task)["action"] == "approve"  # a Hermes that does it differently
+
+
+# ------------------------------------------------------------------------------ skills it writes
+REPORT = "---\nname: weekly-report\ndescription: Makes the weekly sales report.\n---\nDrop the test rows, then sum by region."
+
+
+@pytest.fixture
+def learned(home):
+    """Hermes' own list of skills that wait for the user. Hermes often writes a skill and its files one after the other."""
+    folder = home.hermes_home / "pending" / "skills"
+    folder.mkdir(parents=True)
+
+    def add(ident, at, *ops, **more):
+        (folder / f"{ident}.json").write_text(json.dumps(
+            {"id": ident, "created_at": at, "summary": f"batch({len(ops)} ops)", "payload": {"operations": list(ops), **more}}))
+    add.folder = folder
+    add("1a2b3c4d", 1.0, {"action": "create", "name": "weekly-report", "content": REPORT})
+    add("5e6f7a8b", 2.0, {"action": "write_file", "name": "weekly-report", "file_path": "scripts/report.py",
+                          "file_content": "print('the report')"})
+    return add
+
+
+def test_writing_a_skill_does_not_ask_because_hermes_holds_it_back(plug):
+    from rurbot import hermes
+    assert hermes.load_policy()["hermes"]["skills.write_approval"] is True
+    assert plug.guard("skill_manage", {"action": "create", "name": "x"}) is None
+
+
+def test_the_assistant_cannot_switch_the_waiting_list_off(plug):
+    import fnmatch
+    from rurbot import hermes
+    command = "hermes config set skills.write_approval false"
+    assert plug.guard("terminal", {"command": command})["action"] == "block"
+    assert any(fnmatch.fnmatch(command, p) for p in hermes.load_policy()["deny"]["patterns"])
+
+
+def _accept(plug, ids):
+    return plug.guard("rurbot", {"args": ["self", "skill", "accept", ids]})
+
+
+def test_one_question_shows_all_of_a_learned_skill(plug, learned):
+    card = _accept(plug, "1a2b3c4d,5e6f7a8b")
+    assert card["action"] == "approve"
+    for part in ("weekly-report", "Makes the weekly sales report", "sum by region", "scripts/report.py", "print('the report')"):
+        assert part in card["message"], part
+    assert "print('the report')" not in _accept(plug, "1a2b3c4d")["message"]  # only what was named is agreed to
+    learned("1a2b3c4d", 1.0, {"action": "create", "name": "weekly-report", "content": REPORT + "x" * 9000})
+    long = _accept(plug, "1a2b3c4d")["message"]
+    assert len(long) < 2500 and "not shown here" in long
+
+
+def test_a_change_to_a_skill_shows_the_old_and_the_new_words(plug, learned):
+    learned("0000aaaa", 3.0, {"action": "patch", "name": "weekly-report", "old_string": "by region", "new_string": "by shop"})
+    learned("0000bbbb", 4.0, action="delete", name="old-report")
+    message = _accept(plug, "0000aaaa")["message"]
+    assert "by region" in message and "by shop" in message
+    assert "delete" in _accept(plug, "0000bbbb")["message"] and "old-report" in _accept(plug, "0000bbbb")["message"]
+
+
+def test_the_name_of_a_learned_skill_leads_to_its_ids(plug, learned):
+    answer = _accept(plug, "weekly-report")  # the question must show exactly what is turned on, so the ids are needed
+    assert answer["action"] == "block" and "accept 1a2b3c4d,5e6f7a8b" in answer["message"]
+
+
+def test_only_a_waiting_skill_can_be_turned_on(plug, learned):
+    assert _accept(plug, "99999999")["action"] == "block"
+    assert _accept(plug, "1a2b3c4d,99999999")["action"] == "block"
+    (learned.folder / "dddddddd.json").write_text("{half a fi")  # one that can't be read is not offered
+    assert _accept(plug, "dddddddd")["action"] == "block"
+    assert plug.guard("rurbot", {"args": ["skills", "reject", "1a2b3c4d,5e6f7a8b"]}) is None
+
+
+def test_a_waiting_skill_named_in_the_wrong_way_asks_the_user_nothing(plug, learned):
+    """The user would see a question that doesn't show the skill, and the command would fail after it."""
+    for more in ([], ["--contents", "1a2b3c4d"]):
+        out = plug.guard("rurbot", {"args": ["self", "skill", "accept", "weekly-report", *more]})
+        assert out["action"] == "block" and "accept 1a2b3c4d,5e6f7a8b" in out["message"], more
+
+
+def test_the_assistant_hears_about_waiting_skills(plug, learned):
+    text = plug.skills_section()
+    assert "- 1a2b3c4d,5e6f7a8b: weekly-report: Makes the weekly sales report." in text and "self skill accept" in text
+    for n in range(60):
+        learned(f"{n:08x}", 5.0 + n, {"action": "create", "name": f"skill-{n}", "content": "description: " + "s" * 400})
+    assert len(plug.skills_section()) <= 4000 and "more" in plug.skills_section()
+
+
+def test_without_waiting_skills_it_only_hears_how_to_save_one(plug):
+    assert "skill_manage" in plug.skills_section() and "waiting now" not in plug.skills_section()
+
+
+@pytest.mark.linux
+def test_the_lock_is_not_doubled_with_questions(plug, home):
+    """Linux refuses the assistant's commands the keys and settings. Asking about them as well only gets in the way."""
+    skills = home.hermes_home / "skills"
+    for command in (f"find {skills} -name '*.py'", f"grep -r invoice {skills}", f"cd {skills}/pdf && python3 scripts/x.py",
+                    f"cat {home.hermes_home}/.env"):
+        assert plug.guard("terminal", {"command": command}) is None, command
+    assert plug.guard("search_files", {"path": str(skills), "pattern": "x"}) is None
+    assert "private" not in _run(plug, home, f"cat {home.hermes_home}/.env").stdout
+    assert plug.guard("write_file", {"path": str(home.home / "rurbot.toml"), "content": "x"})["action"] == "block"
+
+
+@pytest.mark.linux
+def test_a_file_out_of_reach_is_not_called_empty(plug, home, tmp_path):
+    for tool, path in (("read_file", tmp_path / "Documents/a.txt"), ("search_files", tmp_path / "Documents")):
+        answer = plug.guard(tool, {"path": str(path)})
+        assert answer["action"] == "block" and "folder share" in answer["message"]
+    sm.folder_share(home, str(tmp_path / "Documents"), True, None)
+    assert plug.guard("read_file", {"path": str(tmp_path / "Documents/a.txt")}) is None
+    assert plug.guard("read_file", {"path": str(tmp_path / "nothing.txt")}) is None  # Hermes says that it isn't there
+
+
+def test_without_the_lock_only_skills_and_attachments_are_free(plug, home, monkeypatch):
+    monkeypatch.setattr(plug, "locked", lambda: False)
+    h = home.hermes_home.as_posix()
+    for command in (f"find {h}/skills -name '*.py'", f"cd {h}/skills/pdf && python3 scripts/x.py", f"cp -r {h}/attachments/a.pdf ."):
+        assert plug.guard("terminal", {"command": command}) is None, command
+    assert plug.guard("terminal", {"command": "python3 scripts/x.py", "workdir": f"{h}/skills/pdf"}) is None
+    assert plug.guard("search_files", {"path": f"{h}/skills", "pattern": "x"}) is None
+    for command in (f"grep -r key {h}", f"cat {h}/.env", f"cd {h} && ls", f"tar czf x.tgz {h}/skills/../secrets",
+                    f"cp -r {h}/skills {h}/profiles ."):
+        assert plug.guard("terminal", {"command": command})["action"] == "approve", command
+
+
+def test_without_the_lock_reading_its_own_results_asks_nothing(plug, home, monkeypatch):
+    """Pictures it made, long pages and long command results: Hermes keeps them in its cache and names the file."""
+    monkeypatch.setattr(plug, "locked", lambda: False)
+    c = f"{home.hermes_home.as_posix()}/cache"
+    for command in (f"cd {c}/generated/images && ls -la", f"grep -rn total {c}/terminal-output", f"cp {c}/generated/images/a.png ."):
+        assert plug.guard("terminal", {"command": command}) is None, command
+    assert plug.guard("terminal", {"command": "ls", "workdir": f"{c}/generated"}) is None
+    assert plug.guard("search_files", {"path": f"{c}/web", "pattern": "x"}) is None
+    for command in (f"cd {c}/generated && rm -r images", f"grep -rn key {c}/web/../../", f"grep -rn key {c}/web {home.hermes_home.as_posix()}",
+                    f"cd {c}/scratch && ls"):
+        assert plug.guard("terminal", {"command": command})["action"] == "approve", command
+    assert plug.guard("write_file", {"path": f"{c}/web/page.md", "content": "x"})["action"] == "block"
+
+
+@pytest.mark.linux
+def test_the_rest_of_hermes_cache_is_closed_with_a_clear_message(plug, home):
+    f = home.hermes_home / "cache" / "scratch" / "a.txt"
+    f.parent.mkdir(parents=True)
+    f.write_text("x")
+    assert "no access" in plug.guard("read_file", {"path": str(f)})["message"]
+
+
+# ------------------------------------------------------------------------------ files the user attaches
+@pytest.mark.linux
+@pytest.mark.parametrize("folder", ["attachments", "images", "composer-pastes", "uploads", "cache/documents", "skills",
+                                    "cache/generated", "cache/terminal-output", "cache/web", "cache/delegation"])
+def test_attached_files_skills_and_own_results_can_be_read_but_not_changed(home, plug, folder):
+    f = home.home / "hermes" / folder / "one" / "letter.txt"
+    f.parent.mkdir(parents=True)
+    f.write_text("The gate code is 4471.")
+    (home.home / "hermes" / ".env").write_text("KEY=private")
+    assert "4471" in _run(plug, home, f"cat {f}").stdout
+    assert _run(plug, home, f"echo no >> {f}").returncode != 0
+    assert _run(plug, home, f"rm {f}").returncode != 0
+    assert f.read_text() == "The gate code is 4471."
+    assert "private" not in _run(plug, home, f"cat {home.home}/hermes/.env").stdout
+    assert plug.guard("vision_analyze", {"image_url": str(f)}) is None  # the user gave it: no question
+
+
+@pytest.mark.linux
+def test_the_assistant_knows_its_scratch_folder(home, plug):
+    """Hermes names its own one, where rurbot's updates are unpacked too: that one stays closed."""
+    text = plug.box.environment_text(home.home)
+    scratch = home.home / "assistant" / "tmp"
+    assert str(scratch) in text and "cache/scratch" in text
+    assert _run(plug, home, f"echo x > {scratch}/a && cat {scratch}/a").stdout == "x\n"
+    (home.hermes_home / "cache" / "scratch").mkdir(parents=True)
+    assert _run(plug, home, f"echo x > {home.hermes_home}/cache/scratch/a").returncode != 0
+
+
+@pytest.mark.linux
+def test_python_programs_with_several_processes_work(home, plug, monkeypatch):
+    program = home.home / "assistant" / "many.py"
+    program.parent.mkdir(parents=True, exist_ok=True)
+    program.write_text("""
+import multiprocessing as m, sys
+from concurrent.futures import ProcessPoolExecutor
+def square(x): return x * x
+if __name__ == "__main__":
+    print(m.Pool(2).map(square, [2, 3]), list(ProcessPoolExecutor(2).map(square, [4])))
+    with m.Manager() as g:
+        d = g.dict(); d["a"] = 1
+        print("shared", dict(d))
+    print("path", "/its/own" in sys.path)
+""")
+    monkeypatch.setenv("PYTHONPATH", "/its/own")  # Hermes gives some programs a folder of their own
+    done = _run(plug, home, f"exec {sys.executable} {program}")
+    assert "[4, 9] [16]" in done.stdout and "shared {'a': 1}" in done.stdout, done.stderr[-800:]
+    assert "path True" in done.stdout
+    done = _run(plug, home, f"exec {sys.executable} -c 'import sys; print(\"multiprocessing\" in sys.modules)'")
+    assert done.stdout.strip() == "False"  # programs that don't use it don't pay for it
 
 
 @pytest.mark.linux

@@ -634,7 +634,7 @@ def _rebuild_fresh(paths: Paths, st: dict[str, Any], archive: Path) -> tuple[Hin
     server.stop(paths)
     aside = paths.hindsight / f"pgdata.forget-{now_utc().replace(':', '')}"
     if paths.hs_pgdata.exists():
-        paths.hs_pgdata.rename(aside)
+        replace_file(paths.hs_pgdata, aside)
     try:
         hs = server.ensure_running(paths, st)
         result = rebuild(paths, st, hs, archive=archive, prune_old=False, older_point=True)
@@ -642,7 +642,7 @@ def _rebuild_fresh(paths: Paths, st: dict[str, Any], archive: Path) -> tuple[Hin
         server.stop(paths)
         shutil.rmtree(paths.hs_pgdata, ignore_errors=True)
         if aside.exists():
-            aside.rename(paths.hs_pgdata)
+            replace_file(aside, paths.hs_pgdata)
         server.ensure_running(paths, st)
         raise
     # this database and any older one set aside by a rollback hold the forgotten text

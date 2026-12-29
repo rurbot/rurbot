@@ -3,7 +3,7 @@
 
 """Run one command with access to only the files it was given. Linux enforces it, not a check of the text.
 
-    python -I -S lock.py [--ro PATH]... [--rw PATH]... [--files PATH]... [--env K=V]... [--sockets] [--screen] -- COMMAND ARG...
+    python -I -S lock.py [--ro PATH]... [--rw PATH]... [--files PATH]... [--env K=V]... [--python DIR] [--sockets] [--screen] -- COMMAND ARG...
 
 - Landlock: every file not under a --ro, --rw or --files path is refused, for the command and all it starts.
   --files is --rw for ordinary files and folders only: no links, pipes or sockets, and nothing moved in from
@@ -34,6 +34,10 @@ ARCH = {"x86_64": (0xC000003E, 41), "aarch64": (0xC00000B7, 198)}
 IO_URING_SETUP = 425
 
 _libc = ctypes.CDLL(None, use_errno=True) if sys.platform == "linux" else None
+
+
+class Prog(ctypes.Structure):  # up here: Python 3.14 loads a file of its own for this, which the lock may already refuse
+    _fields_ = [("len", ctypes.c_ushort), ("filter", ctypes.c_void_p)]
 
 
 def abi() -> int:
@@ -90,9 +94,6 @@ def _no_local_sockets() -> None:
         (ret, 0, 0, allow),
     ]
     code = ctypes.create_string_buffer(b"".join(struct.pack("=HBBI", *i) for i in prog))
-
-    class Prog(ctypes.Structure):
-        _fields_ = [("len", ctypes.c_ushort), ("filter", ctypes.c_void_p)]
     _check(_libc.prctl(22, ctypes.c_ulong(2), ctypes.byref(Prog(len(prog), ctypes.addressof(code))),
                        ctypes.c_ulong(0), ctypes.c_ulong(0)), "seccomp")
 
@@ -128,6 +129,8 @@ def main(argv: list[str]) -> None:
         elif argv[i] == "--env":
             key, _, val = value.partition("=")
             os.environ[key] = val
+        elif argv[i] == "--python":  # a folder every Python inside looks into, after those the command brings itself
+            os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, [os.environ.get("PYTHONPATH"), value]))
         else:
             raise SystemExit(f"rurbot lock: unknown option {argv[i]}")
         i += 2

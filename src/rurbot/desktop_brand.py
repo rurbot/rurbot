@@ -63,7 +63,6 @@ EDITS = [
       'It keeps your memory and chats unless you ask it to delete them.'
 """),
     ("index.html", "<title>Hermes</title>", "<title>rurbot</title>"),
-    ("src/store/browser-tab-title.ts", "const APP_NAME = 'Hermes'", "const APP_NAME = 'rurbot'"),
     ("src/lib/machine-label.ts", "export const DEFAULT_AGENT_NAME = 'Hermes'",
      "export const DEFAULT_AGENT_NAME = 'rurbot'"),
     ("src/app/chat/sidebar/simplified-global-nav.tsx", "label: 'Hermes Market',", "label: 'Market',"),

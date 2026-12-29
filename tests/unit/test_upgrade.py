@@ -407,3 +407,141 @@ def test_going_back_on_windows_needs_the_app_closed(home, monkeypatch, system, a
     monkeypatch.setattr(desktop, "_running", lambda p: True)
     with pytest.raises(RurbotError if refused else ValueError, match="Close the app" if refused else None):
         upgrade.rollback(home, state_mod.load(home.state_file), pt.name, automatic=automatic)
+
+
+@pytest.mark.parametrize("have,stops", [("1.3.3", True), ("1.4.1", False), ("", False)])
+def test_the_memory_server_stops_before_its_program_is_replaced(home, monkeypatch, have, stops):
+    """Windows refuses to replace a running program, so the update failed. Linux replaces it, and the old engine
+    went on running over the new files."""
+    from rurbot.memory import server
+    did, now = [], [have]
+    if have:
+        server.venv_python(home).parent.mkdir(parents=True)
+        server.venv_python(home).touch()
+
+    def run(cmd, **kw):
+        did.append("install" if "install" in cmd else "venv")
+        if "install" in cmd:
+            now[0] = "1.4.1"
+    monkeypatch.setattr(server, "installed_version", lambda p: now[0])
+    monkeypatch.setattr(server, "uv_bin", lambda: "uv")
+    monkeypatch.setattr(server, "run", run)
+    monkeypatch.setattr(server.windows, "python_finds_runtime", lambda *a: None)
+    monkeypatch.setattr(server, "stop", lambda p: did.append("stop"))
+    server.install(home, {"hindsight": {"version": "1.4.1", "python": "3.12", "package": "hindsight-api-slim"}})
+    assert did == (["stop", "install"] if stops else [] if have else ["venv", "install"])
+
+
+OLD, NEW = "a" * 40, "b" * 40
+
+
+@pytest.mark.parametrize("have,inside,answer", [(OLD, False, True), (NEW, False, False), ("", True, False), (NEW, True, False),
+                                                (OLD, True, "refused")])
+def test_a_chat_cannot_replace_the_hermes_it_runs_on(home, monkeypatch, have, inside, answer):
+    from rurbot import hermes, restore
+    monkeypatch.setattr(hermes, "installed_commit", lambda p: have)
+    monkeypatch.setattr(restore, "inside_background", lambda p: inside)
+    if answer == "refused":
+        with pytest.raises(RurbotError, match="rurbot Repair"):
+            restore.replaces_hermes(home, NEW)
+    else:
+        assert restore.replaces_hermes(home, NEW) is answer
+
+
+def test_an_update_from_a_chat_stops_before_anything_changes(tmp_path, home, monkeypatch):
+    """Also when the version before 0.1.0a10 carries it out: that one starts the new version's `rurbot install`."""
+    from rurbot import hermes, install, restore
+    monkeypatch.setattr(hermes, "installed_commit", lambda p: OLD)
+    monkeypatch.setattr(restore, "inside_background", lambda p: True)
+    monkeypatch.setattr(upgrade, "make_point", lambda *a: pytest.fail("a rollback point was made"))
+    monkeypatch.setattr(upgrade, "_install_program", lambda s: pytest.fail("the program was replaced"))
+    src = _source(tmp_path)
+    st = state_mod.load(home.state_file)
+    upgrade.check(home, st, str(src))
+    with pytest.raises(RurbotError, match="can't be installed from a chat"):
+        upgrade.apply(home, st, str(src), expect=st["upgrades"]["candidate"])
+    monkeypatch.setattr(install.Paths, "default", staticmethod(lambda: home))
+    monkeypatch.setattr(install, "preflight", lambda p: None)
+    monkeypatch.setattr(install, "install_tools", lambda *a: pytest.fail("the installation went on"))
+    with pytest.raises(RurbotError, match="can't be installed from a chat"):
+        install.run_install(install.Options(non_interactive=True))
+
+
+@pytest.mark.linux  # Windows refuses to go back while the app is open
+@pytest.mark.parametrize("before,replaced", [(NEW, True), (OLD, False)])
+def test_going_back_to_another_hermes_ends_the_gateway_too(home, monkeypatch, before, replaced):
+    from rurbot import desktop, hermes, panel, restore
+    from rurbot.memory import server
+    pt = home.rollback / "20261229T000000Z"
+    pt.mkdir(parents=True)
+    shutil.copy2(home.state_file, pt / "state.toml")
+    (pt / "point.json").write_text(json.dumps({"rurbot": "0.1.0a9", "bundle": "b", "hermes_commit": OLD, "hindsight": "1"}))
+    now, told = [before], []
+    monkeypatch.setattr(hermes, "installed_commit", lambda p: now[0])
+    monkeypatch.setattr(restore, "inside_background", lambda p: False)
+    monkeypatch.setattr(desktop, "_running", lambda p: True)
+    monkeypatch.setattr(server, "installed_version", lambda p: "1")
+    monkeypatch.setattr(server, "ensure_running", lambda *a, **k: type("H", (), {"count_memories": lambda s, b: 1})())
+    monkeypatch.setattr(upgrade, "_tool_env_dir", lambda: None)
+    monkeypatch.setattr(upgrade, "_rurbot_cli", lambda *a, **k: now.__setitem__(0, OLD) or 0)
+    monkeypatch.setattr(panel, "after_update", lambda p, st, replaced=False: told.append(replaced))
+    assert upgrade.rollback(home, state_mod.load(home.state_file), pt.name) == 0
+    assert told == ([True] if replaced else [])
+
+
+@pytest.fixture
+def just_stopped(monkeypatch):
+    """Windows for a moment after a database stopped: its folder can't be moved, because something still reads in it."""
+    import os
+    from pathlib import Path
+    from types import SimpleNamespace
+    from rurbot import files
+    refused = []
+
+    def busy(src, dst):
+        if "pgdata" in str(src) and len(refused) < 3:
+            refused.append(str(src))
+            raise PermissionError(13, "in use", str(src))
+        os.replace(src, dst)
+    monkeypatch.setattr(files, "os", SimpleNamespace(name="nt", replace=busy))
+    monkeypatch.setattr(Path, "rename", busy)
+    return refused
+
+
+def test_going_back_waits_until_windows_lets_go_of_the_database(home, monkeypatch, just_stopped):
+    """It gave up at once and left rurbot half back: the old program, the new Hermes, and no memory server."""
+    from rurbot import hermes
+    from rurbot.memory import ops, server
+    pt = home.rollback / "20261229T000000Z"
+    pt.mkdir(parents=True)
+    shutil.copy2(home.state_file, pt / "state.toml")
+    (pt / "point.json").write_text(json.dumps({"rurbot": "0.1.0a9", "bundle": "b", "hermes_commit": OLD, "hindsight": "1.3.3"}))
+    home.hs_pgdata.mkdir(parents=True)
+    versions = iter(["1.4.1"])
+    monkeypatch.setattr(server, "installed_version", lambda p: next(versions, "1.3.3"))
+    monkeypatch.setattr(server, "ensure_running", lambda *a, **k: type("H", (), {"count_memories": lambda s, b: 1})())
+    monkeypatch.setattr(server, "stop", lambda p: None)
+    monkeypatch.setattr(hermes, "installed_commit", lambda p: OLD)
+    monkeypatch.setattr(ops, "snapshot", lambda *a, **k: pt / "fresh.zip")
+    monkeypatch.setattr(ops, "rebuild", lambda *a, **k: None)
+    monkeypatch.setattr(upgrade, "_tool_env_dir", lambda: None)
+    monkeypatch.setattr(upgrade, "_rurbot_cli", lambda *a, **k: 0)
+    assert upgrade.rollback(home, state_mod.load(home.state_file), pt.name) == 0
+    assert len(just_stopped) == 3 and not home.hs_pgdata.exists()
+
+
+@pytest.mark.parametrize("works", [True, False])
+def test_forgetting_waits_for_it_too(home, monkeypatch, just_stopped, works):
+    from rurbot.memory import ops, server
+    home.hs_pgdata.mkdir(parents=True)
+    (home.hs_pgdata / "old").write_text("x")
+    monkeypatch.setattr(server, "stop", lambda p: just_stopped.clear())  # each stop: refused again for a moment
+    monkeypatch.setattr(server, "ensure_running", lambda *a, **k: None)
+    monkeypatch.setattr(ops, "rebuild", lambda *a, **k: {} if works else (_ for _ in ()).throw(RurbotError("no")))
+    if works:
+        ops._rebuild_fresh(home, {}, home.home / "a.zip")
+    else:
+        with pytest.raises(RurbotError, match="no"):
+            ops._rebuild_fresh(home, {}, home.home / "a.zip")
+        assert (home.hs_pgdata / "old").exists()  # the memories from before are back in place
+    assert len(just_stopped) == 3

@@ -30,8 +30,8 @@ time, at pinned versions, and runs each one as its own program under its own lic
 
 | Component | Version | License | When |
 |---|---|---|---|
-| [Hermes Agent](https://github.com/NousResearch/hermes-agent), the agent engine and desktop app | v1.0.8 (a6a705983d77) | MIT ¹ | always |
-| [Hindsight](https://github.com/vectorize-io/hindsight), long-term memory (`hindsight-api-slim`) | 1.3.3 | MIT | always |
+| [Hermes Agent](https://github.com/NousResearch/hermes-agent), the agent engine and desktop app | v1.1.2 (d8778557d325) | MIT ¹ | always |
+| [Hindsight](https://github.com/vectorize-io/hindsight), long-term memory (`hindsight-api-slim`) | 1.4.1 | MIT | always |
 | [multilingual-e5-small](https://huggingface.co/intfloat/multilingual-e5-small) and [hs-rerank-1](https://huggingface.co/hindsight-ai/hs-rerank-1), memory models fetched by Hindsight | | MIT | always |
 | [uv](https://github.com/astral-sh/uv), the Python installer | 0.14.0 | MIT or Apache-2.0 | always |
 | [gitleaks](https://github.com/gitleaks/gitleaks), secret scanning for the memory repository | 8.30.1 | MIT | always |

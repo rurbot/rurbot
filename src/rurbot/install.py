@@ -208,6 +208,8 @@ def run_install(opts: Options) -> int:
     b = bundle_mod.load()
     st = state_mod.load(paths.state_file)
     proc.phase("check")
+    from . import restore as restore_mod
+    replaced = restore_mod.replaces_hermes(paths, b["hermes"]["commit"])
     preflight(paths)
     basics(st, opts)
     sopts = _setup_options(opts)
@@ -240,7 +242,6 @@ def run_install(opts: Options) -> int:
     install_tools(paths, b)
     proc.phase("memory")
     st["hindsight"]["version"] = server.install(paths, b)
-    from . import restore as restore_mod
     restore_mod.reattach_database(paths)  # before the settings are written: they need its password
     changed = server.configure(paths, st)
     server.install_service(paths)
@@ -253,6 +254,7 @@ def run_install(opts: Options) -> int:
 
     proc.phase("agent")
     st["hermes"]["commit"] = hermes.install(paths, b)
+    hermes.add_office_tools(paths)
     st["hermes"]["tag"] = b["hermes"]["tag"]
     n_skills = hermes.install_bundled_skills(paths)
     if opts.allow_lan is not None:
@@ -265,7 +267,7 @@ def run_install(opts: Options) -> int:
     packs.refresh_installed(paths, st)
     spending.refresh(paths, st)
     selfmanage.install_guard(paths)
-    panel.after_update(paths, st)  # after all of the above, which the gateway reads when it starts
+    panel.after_update(paths, st, replaced)  # after all of the above, which the gateway reads when it starts
     ok(f"{n_skills} rurbot skills available to the agent")
 
     proc.phase("app")

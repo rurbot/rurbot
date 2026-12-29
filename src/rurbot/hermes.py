@@ -146,6 +146,16 @@ def install(paths: Paths, bundle: dict[str, Any]) -> str:
     return got
 
 
+def add_office_tools(paths: Paths) -> None:
+    """The libraries of Hermes' own Word, Excel, PowerPoint and PDF skills, put into Hermes' program folder by its package
+    manager. Otherwise the skills fetch them on first use, into a folder the lock doesn't let them change."""
+    try:
+        hermes(paths, "pm", "install", "--extra", "documents", "--extra", "documents-pdf", timeout=1800)
+    except RurbotError as exc:
+        warn(f"the parts for Word, Excel and PDF files couldn't be added ({str(exc)[:200]}); \"Repair the installation\" "
+             "in rurbot Repair tries again")
+
+
 def hermes_python(paths: Paths) -> Path | None:
     """The Python interpreter of Hermes' current environment (for probing optional packages).
 
@@ -244,7 +254,7 @@ def desired_settings(st: dict[str, Any]) -> dict[str, Any]:
     from . import access, providers
     want.update(access.settings(st))
     want["security.allow_private_urls"] = st.get("network", {}).get("allow_lan", False)
-    want["web.keyless_rescue"] = False  # no silent switch to search companies the user didn't choose
+    want["web.keyless_rescue"] = True  # Hermes' default, written out: rurbot up to 0.1.0a9 saved False
     want["skills.create_dir"] = None  # filled by caller with a path
     want["skills.external_dirs"] = None  # filled by caller with paths
     want["timezone"] = st["user"].get("timezone") or None

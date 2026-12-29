@@ -10,6 +10,7 @@
 "security.redact_secrets" = true
 "security.protected_instruction_files" = true
 "skills.guard_agent_created" = true
+"skills.write_approval" = true
 "skills.inline_shell" = false
 "delegation.max_iterations" = 60
 "plugins.auto_apply" = false
@@ -30,6 +31,7 @@ patterns = [
   "*hermes config set approvals*",
   "*hermes config set memory*",
   "*hermes config set skills.guard*",
+  "*hermes config set skills.write_approval*",
   "*hermes config set plugins*",
   "*--yolo*",
   "*HERMES_YOLO*",
