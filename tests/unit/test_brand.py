@@ -103,6 +103,13 @@ def _fake_desktop(root: Path) -> Path:
         "src/app/settings/settings-home-copy.ts": "d: 'How Hermes looks.',\n",
         "src/app/settings/constants.ts": "a: 'Hosted Hermes & Nous-trained models', b: 'before Hermes stops a run.',\n",
         "src/lib/browser-transport.ts": "const who = 'Hermes'\n",
+        "src/store/updates-backend-check.ts":
+            "export function mapBackendCheck(res: BackendUpdateCheckResponse): DesktopUpdateStatus {\n  return {}\n}\n",
+        "electron/updater/external.ts": "const M = 'Updates are managed by the package owner outside this app.'\n",
+        "electron/desktop-uninstall.ts":
+            "      'Another package manager installed this Hermes desktop app. ' +\n"
+            "      'Uninstall it with that package manager, the same way you installed it.'\n",
+        "scripts/write-build-stamp.mjs": "  const updateMechanism = {\n    '': 'self',\n    bootstrap: 'self',\n  }[variant]\n",
         "assets/icon.png": "old", "public/nous-girl.png": "old",
     }
     for rel, text in files.items():
@@ -143,6 +150,12 @@ def test_desktop_patch_rebrands_what_people_see_and_restores(tmp_path):
     assert (d / "src/app/settings/constants.ts").read_text() == (
         "a: 'Hosted Hermes & Nous-trained models', b: 'before rurbot stops a run.',\n")
     assert (d / "src/lib/browser-transport.ts").read_text() == "const who = 'Hermes'\n"   # code stays
+    # the app never offers Hermes' own updates: Hermes changes only together with rurbot. It says where to look instead
+    assert "Health & backup" in (d / "electron/updater/external.ts").read_text()
+    machines = (d / "src/store/updates-backend-check.ts").read_text()   # a second offer, from the assistant's side
+    assert "can_apply: false, update_available: false" in machines and "Health & backup" in machines
+    assert "rurbot uninstall" in (d / "electron/desktop-uninstall.ts").read_text()
+    assert "    '': 'external',\n    bootstrap: 'self'," in (d / "scripts/write-build-stamp.mjs").read_text()
     assert (d / "assets/icon.png").read_bytes()[:4] == b"\x89PNG"
     desktop_brand.restore(tmp_path)
     status = subprocess.run(["git", "-C", str(tmp_path), "status", "--short"], capture_output=True, text=True,

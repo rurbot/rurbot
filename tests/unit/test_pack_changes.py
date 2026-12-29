@@ -608,3 +608,44 @@ def test_the_admin_skills_know_which_computer_they_run_on():
     assert "You run on Linux" in linux["windows-admin"] and "locked space" in linux["linux-admin"]
     assert "locked" not in str(windows) and "You run on Linux" not in str(windows)
     assert "administrator" in windows["windows-admin"] and windows.keys() == linux.keys()
+
+
+def test_the_browser_is_visible_and_keeps_its_own_profile(home, monkeypatch):
+    """Sites such as olx.bg refuse a hidden browser. The profile isn't in a folder the assistant can read."""
+    from rurbot.packs import browser
+    monkeypatch.setattr(browser, "verify", lambda p, st: (True, "ok"))
+    fake = hermes.hermes
+    monkeypatch.setattr(hermes, "hermes", lambda p, *a, **k: None if a[0] == "pm" else fake(p, *a, **k))
+    st = state_mod.load(home.state_file)
+    packs.install(home, st, "browser")
+    cfg = hermes.read_config(home)["browser"]
+    # Hermes closes an idle browser after 2 minutes: too short for someone who is signing in to a site in it
+    assert cfg == {"headed": True, "user_data_dir": (home.home / "browser").as_posix(), "inactivity_timeout": 900}
+    profile = home.home / "browser"
+    profile.mkdir()
+    (profile / "Cookies").write_text("x")
+    packs.remove(home, st, "browser")
+    assert not profile.exists() and not hermes.read_config(home).get("browser")
+
+
+def test_a_browser_profile_from_another_computer_is_found_again(home):
+    """The settings come back with a restore, and the user's name there can be another one."""
+    st = state_mod.load(home.state_file)
+    st["packs"]["installed"] = ["browser"]
+    hermes.config_set(home, "browser.user_data_dir", "/home/somebody-else/.rurbot/browser")
+    packs.refresh_installed(home, st)
+    assert hermes.read_config(home)["browser"] == {"user_data_dir": (home.home / "browser").as_posix()}
+    own = home.home.parent / "my-profile"
+    hermes.config_set(home, "browser.user_data_dir", str(own))  # the user's own choice stays
+    packs.refresh_installed(home, st)
+    assert hermes.read_config(home)["browser"]["user_data_dir"] == str(own)
+
+
+def test_an_update_makes_an_installed_browser_visible_once(home):
+    st = state_mod.load(home.state_file)
+    st["packs"]["installed"] = ["browser"]
+    packs.refresh_installed(home, st)
+    assert hermes.read_config(home)["browser"]["headed"] is True
+    hermes.config_set(home, "browser.headed", False)  # the user wants it hidden
+    packs.refresh_installed(home, st)
+    assert hermes.read_config(home)["browser"]["headed"] is False

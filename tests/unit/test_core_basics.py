@@ -115,6 +115,61 @@ def test_hermes_own_updates_are_switched_off(tmp_path):
     assert f.read_text() == "broken"
 
 
+def _hermes_in_place(tmp_path, monkeypatch):
+    """Hermes at the right version with its launcher; its installer only notes that it ran and writes its record."""
+    import json
+    from rurbot import download, hermes, platform_info
+    from rurbot.paths import Paths
+    p = Paths(tmp_path / ".rurbot")
+    p.hermes_bin.parent.mkdir(parents=True)
+    p.hermes_bin.write_text("")
+    record, ran = p.hermes_agent / "install-stamp.json", []
+
+    def installer(args, **kw):
+        ran.append(args)
+        assert kw["env"]["RURBOT_INSTALLING"]  # rurbot's plugin must leave Hermes' record alone meanwhile
+        record.write_text(json.dumps({"schemaVersion": 2, "source": "git", "updateMechanism": "self"}))
+    monkeypatch.setattr(platform_info, "system", lambda: "linux")
+    monkeypatch.setattr(hermes, "installed_commit", lambda paths: "a" * 40)
+    monkeypatch.setattr(download, "fetch", lambda url, dest, sha=None: dest)
+    monkeypatch.setattr(hermes, "run", installer)
+    bundle = {"hermes": {"tag": "v1", "commit": "a" * 40, "install_sh": "https://example.invalid/{commit}"}}
+    return p, record, ran, bundle
+
+
+def test_an_unfinished_hermes_installation_is_finished(tmp_path, monkeypatch):
+    """Hermes' installer writes its record last. Without one, Hermes makes its own at the next start, and that one
+    switches on its own updates, which replace the version rurbot was tested with."""
+    import json
+    from rurbot import hermes
+    p, record, ran, bundle = _hermes_in_place(tmp_path, monkeypatch)
+    for left in (None, "broken"):
+        record.unlink(missing_ok=True)
+        if left:
+            record.write_text(left)
+        ran.clear()
+        hermes.install(p, bundle)
+        assert len(ran) == 1, left
+        assert json.loads(record.read_text())["updateMechanism"] == "external"
+    ran.clear()
+    hermes.install(p, bundle)  # finished: nothing to do
+    assert ran == []
+
+
+def test_the_health_check_notices_that_hermes_updates_itself(tmp_path, monkeypatch):
+    import json
+    from rurbot import hermes
+    p, record, ran, bundle = _hermes_in_place(tmp_path, monkeypatch)
+    assert hermes.version_check(p, bundle)[0] == "fail"  # no record: the next start would switch them on
+    record.write_text(json.dumps({"source": "git", "updateMechanism": "self"}))
+    status, said = hermes.version_check(p, bundle)
+    assert status == "fail" and "update" in said and "Repair" in said
+    hermes.own_updates(p, False)
+    assert hermes.version_check(p, bundle) == ("ok", "v1 (aaaaaaaaaa)")
+    monkeypatch.setattr(hermes, "installed_commit", lambda paths: "b" * 40)
+    assert hermes.version_check(p, bundle) == ("fail", "Hermes commit bbbbbbbbbb != bundle aaaaaaaaaa")
+
+
 def test_a_file_is_replaced_although_someone_is_reading_it(tmp_path):
     import threading
     from rurbot.files import replace_file

@@ -231,6 +231,18 @@ def test_backup_leaves_out_programs_and_live_databases_but_keeps_keys(home, monk
         assert not any(kept == s or kept.startswith(s + "/") for s in backup.SKIP)
 
 
+def test_backup_keeps_the_browsers_sign_ins_but_not_its_caches_and_locks():
+    """A copied SingletonLock names the old computer: after a restore the browser would refuse to start."""
+    from fnmatch import fnmatch
+    left_out = lambda p: any(fnmatch(p, s) or fnmatch(p, s + "/*") for s in backup.SKIP)  # noqa: E731
+    for kept in ("Default/Cookies", "Default/Login Data", "Default/Preferences", "Default/IndexedDB/x", "Local State"):
+        assert not left_out("browser/" + kept), kept
+    for skip in ("SingletonLock", "SingletonSocket", "DevToolsActivePort", "lockfile", "Default/Cache/Cache_Data/x",
+                 "Default/Code Cache/x", "Default/GPUCache/x", "Default/Service Worker/CacheStorage/x",
+                 "component_crx_cache/x", "hermes-chromium.log"):
+        assert left_out("browser/" + skip), skip
+
+
 def test_backup_leaves_out_what_can_be_downloaded_again(home, monkeypatch, dump_ok):
     fake = FakeRestic(home)
     monkeypatch.setattr(backup, "_restic", fake)

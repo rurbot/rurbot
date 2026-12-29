@@ -151,9 +151,7 @@ def checks(paths: Paths, st: dict[str, Any]) -> list[Check]:
         return "ok", f"{gen} as '{st['memory']['bank']}', {hs.count_memories(gen)} memories"
     add("memory bank", bank)
 
-    add("hermes", lambda: ("ok", f"{b['hermes']['tag']} ({hermes.installed_commit(paths)[:10]})")
-        if hermes.installed_commit(paths) == b["hermes"]["commit"]
-        else ("fail", f"Hermes commit {hermes.installed_commit(paths)[:10] or 'missing'} != bundle {b['hermes']['commit'][:10]}"))
+    add("hermes", lambda: hermes.version_check(paths, b))
 
     def policy():
         d = hermes.drift(paths, st)

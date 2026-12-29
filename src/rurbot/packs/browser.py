@@ -1,12 +1,14 @@
 # SPDX-FileCopyrightText: 2026 rurbot contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Browser pack: Hermes' managed Chromium for browsing and web automation."""
+"""Browser pack: Hermes' managed Chromium for browsing and web automation. It opens in a window of its own, because
+many sites refuse a hidden browser, and keeps its own profile: the user can sign in or answer a check there."""
 
 from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 
 from .. import hermes
 
@@ -19,6 +21,25 @@ REQUIRES: list[str] = []
 
 def install(paths, st) -> None:
     hermes.hermes(paths, "pm", "install", "chromium", timeout=3600)
+    _open_in_a_window(paths)
+
+
+def _profile(paths):
+    return paths.home / "browser"  # not in a folder the assistant's commands can read: it holds sign-ins
+
+
+def _open_in_a_window(paths) -> None:
+    hermes.config_set(paths, "browser.headed", True)
+    hermes.config_set(paths, "browser.inactivity_timeout", 900)  # time to sign in; after 2 minutes it would close
+    hermes.config_set(paths, "browser.user_data_dir", _profile(paths).as_posix())
+
+
+def after_update(paths, st) -> None:
+    have = hermes.get_key(hermes.read_config(paths), "browser.user_data_dir")
+    if not have:  # once: later it's the user's choice
+        _open_in_a_window(paths)
+    elif not Path(have).parent.is_dir():  # restored from a computer where the user has another name
+        hermes.config_set(paths, "browser.user_data_dir", _profile(paths).as_posix())
 
 
 def verify(paths, st):
@@ -83,3 +104,4 @@ def remove(paths, st) -> None:
     import shutil
     for d in (paths.hermes_home / "tools").glob("*chrom*"):
         shutil.rmtree(d, ignore_errors=True)
+    shutil.rmtree(_profile(paths), ignore_errors=True)

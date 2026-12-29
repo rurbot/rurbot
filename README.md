@@ -15,7 +15,7 @@ rurbot is a thin layer over open-source parts:
 - [Hindsight](https://github.com/vectorize-io/hindsight): long-term memory.
 - A memory folder you own: plain text files with their history in git.
 
-> **Early test version (0.1.0a8).** Try it with data you can afford to lose, and don't rely on it as
+> **Early test version (0.1.0a9).** Try it with data you can afford to lose, and don't rely on it as
 > your only copy of anything. Reviews before this release found ways to lose data and incomplete recovery. The ones
 > we know of are fixed or the feature is switched off, but there may be more. On Linux it was tested in fresh
 > containers, and one user so far has it on a physical computer. On Windows it was tested on one virtual computer
@@ -156,7 +156,7 @@ in the conversation.
 | Pack | Adds | How far it was tested |
 |---|---|---|
 | `search` | Web search without a search account, or your own SearXNG (`RURBOT_SEARXNG_URL`) | containers, real searches |
-| `browser` | A browser the assistant uses for web pages | containers |
+| `browser` | A browser the assistant uses for web pages, in a window of its own | containers |
 | `voice` | Speech recognition (25 languages) and an English voice, both on your computer | containers, simulated microphone |
 | `lang-bg` | Bulgarian voice; needs `voice` | containers, no microphone |
 | `coding` | A coding worker (OpenCode) in separate git worktrees, on Linux under the same folder lock | containers, one AI service |
@@ -182,7 +182,8 @@ in the conversation.
 | Requests for update and model lists | where you installed from, your AI service and public model catalogs | update check nightly; model lists during setup and model choice |
 
 - **Web search:** with the `search` pack, searches go through DuckDuckGo-style engines (the `ddgs` library) or your
-  SearXNG. If a search fails, it fails: rurbot switches off Hermes' silent change to other search companies.
+  SearXNG. If that finds nothing, the assistant can search at DuckDuckGo in its own browser window (`browser` pack). rurbot
+  switches off Hermes' silent change to other search companies.
   Pages are read through Firecrawl's free public service, which sees their addresses; the `browser` pack opens
   pages directly.
   Without the pack, Hermes picks a free public service itself (such as Exa, Parallel, Firecrawl or Keenable).
@@ -221,6 +222,9 @@ for web pages.
   in `~/.local/bin` or with `uv`.
 - **It cannot open** the rest of your files. That includes your SSH keys and rurbot's settings and AI keys.
 - It cannot use `sudo`, and it cannot control system services or Docker.
+- **The browser window** has its own profile, apart from your own browser. The assistant can use every site you sign in to
+  there, so sign in only where you want its help. The window closes after 15 minutes without use. The profile is part of
+  your encrypted backup.
 - It cannot use your open terminals, and commands that need a terminal of their own (`tmux`, `script`) don't work.
 
 To share a folder, ask the assistant. It shows a question that you have to approve. You can allow only reading,
@@ -315,7 +319,7 @@ accounts.
 
 One user has rurbot on a physical computer with Linux Mint 27: the installation, the app and the chat worked, and the
 problems reported from there have been fixed (see the [changelog](CHANGELOG.md)). The fixes themselves were tested in
-containers.
+containers. 0.1.0a8 also worked on another physical Linux computer, with a ChatGPT account.
 
 On **Windows 11** everything so far was tested on one virtual computer: installing, updating, going back to the version
 before, uninstalling, the app, memory, backup and restore, the nightly job, restarting the computer, rurbot Repair, and the
@@ -324,7 +328,7 @@ tried there: a physical computer, a microphone, `local-models`, `model-gateway`,
 Windows' own.
 
 **Not tested on Linux:** the app's password prompt, the nightly job and a restart on a physical computer (they were tested on a
-virtual one, with the XFCE desktop), GNOME and Wayland, ChatGPT-plan sign-in, a microphone, other Linux distributions, ARM64, and first-time users working alone.
+virtual one, with the XFCE desktop), GNOME and Wayland, a microphone, other Linux distributions, ARM64, and first-time users working alone.
 
 - Linux and Windows 11 only. There is macOS code, but it is untested; the installer refuses to run there unless a
   tester overrides it.

@@ -15,7 +15,7 @@ and described in [CHANGELOG.md](CHANGELOG.md) once users have had time to update
 
 ## Supported versions
 
-rurbot is in alpha (0.1.0a8). It has had more testing on Linux than on Windows. Only the latest release on the `stable` branch gets fixes.
+rurbot is in alpha (0.1.0a9). It has had more testing on Linux than on Windows. Only the latest release on the `stable` branch gets fixes.
 
 ## What rurbot does and doesn't protect against
 
@@ -25,7 +25,8 @@ assistant's `~/rurbot-files` folder, the wiki, proposals, its own scratch folder
 They can read system directories, rurbot's data folder, rurbot's skills, Hermes' tool folders, `~/.local/bin`
 and uv's folder. Local (Unix) sockets are refused, except for the browser helper and Chromium. The helper may also
 read Hermes' own browser and tool code, and Chromium may write to `/proc`, where it sets up its own sandbox for web
-pages. The lock needs Linux
+pages. To show its window, Chromium may also read the key to your screen (`XAUTHORITY`) and reach sockets that have no
+file, which the X screen uses. The lock needs Linux
 6.2 or newer on x86_64 or ARM64; without it commands don't run. No person outside the project has
 reviewed it.
 
@@ -39,6 +40,11 @@ It does **not** cover:
   folders leads to a question, which is a check of the text, not an enforced limit;
 - the browser helper's local sockets. Code beyond plain page actions leads to a question, again decided by
   reading the code;
+- the sites you sign in to in the assistant's browser window. Commands can't read its profile folder, but the assistant
+  controls that browser, and its commands can reach the browser's control port on this computer. Reading cookies through the
+  browser tool leads to a question, decided by reading the code;
+- other windows, on an X11 desktop. Every program with a window there can watch them and type into them; that would include a web
+  page that breaks out of Chromium's own sandbox;
 - permissions and dates of files: a command can't read or change your other files, but it can change who may read
   them (`chmod`), because Linux' lock doesn't cover that;
 - ending your other programs, on Linux older than 6.12 (Ubuntu 24.04 starts with 6.8);

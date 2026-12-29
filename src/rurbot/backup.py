@@ -43,7 +43,10 @@ SKIP = ["bin", "cache", "logs", "run", "restore", "snapshots", "state/backup", "
         "hindsight/venv", "hindsight/models", "hindsight/pgdata", "hindsight/logs", "packs/*/venv", "packs/*/*.log",
         "packs/*/models", "packs/*/langs", "packs/*/npm", "desktop",
         "desktop-data/*Cache*", "desktop-data/Partitions/*/*Cache*", "desktop-data/Network",
-        "desktop-data/Partitions/*/Network", "desktop-data/lockfile"]
+        "desktop-data/Partitions/*/Network", "desktop-data/lockfile",
+        # the assistant's browser: sign-ins are kept. Singleton* names this computer and would block another one's browser
+        "browser/*Cache*", "browser/*_cache", "browser/*.log", "browser/Default/*Cache*",
+        "browser/Default/Service Worker/CacheStorage", "browser/Singleton*", "browser/DevToolsActivePort", "browser/lockfile"]
 # lock files belong to running programs; a copied one can look like an unfinished update
 SKIP_ANYWHERE = ["*.lock", "LOCK"]
 

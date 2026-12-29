@@ -99,7 +99,8 @@ def run(paths: Paths, keep_data: bool = True) -> int:
         kept = paths.home / f"memory-database-kept-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"
         paths.hs_pgdata.rename(kept)
     doomed = [paths.hermes_home, paths.hindsight, paths.bin, paths.packs, paths.home / "cache", paths.run,
-              paths.home / "skills-bundled", paths.home / "skills-packs"]
+              paths.home / "skills-bundled", paths.home / "skills-packs",
+              paths.home / "browser"]  # sign-ins to sites, in the assistant's browser
     if not keep_data:
         from .memory.server import pg0_instance
         doomed += [paths.data, paths.snapshots, paths.secrets, paths.rollback, paths.state_file, paths.logs,

@@ -4,6 +4,24 @@ SPDX-License-Identifier: GPL-3.0-or-later
 -->
 # Changelog
 
+## 0.1.0a9
+
+Released on 29 December 2026.
+
+- **The app no longer offers Hermes' own updates.** Under "About & Updates" it could offer a newer Hermes, and that update left
+  rurbot unable to start. Hermes now changes only together with rurbot. If an update already did this, "Repair the
+  installation" in rurbot Repair brings it back.
+- An installation of Hermes that was interrupted is finished by the next installation or repair. Until then it could switch
+  Hermes' own updates on. The health check now notices both.
+- **The assistant's browser opens in a window** (`browser` pack). Some sites, such as olx.bg, refuse a hidden browser. It has
+  its own profile, separate from your browser: you can sign in or answer a check there, and it remembers. The assistant can use
+  every site you sign in to in that window. Without a screen the browser still works hidden.
+- **Searching works right after you add the `search` pack.** Before, an assistant that was already running didn't find the new
+  search program until rurbot was restarted.
+- Search engines often refuse the search program. The assistant then searches at DuckDuckGo in its browser window.
+- Fewer questions while it browses: turning words into web addresses, for example, no longer needs your approval.
+- rurbot asks you before the assistant's browser code reads cookies.
+
 ## 0.1.0a8
 
 Released on 28 December 2026.

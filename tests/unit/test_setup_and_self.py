@@ -113,6 +113,7 @@ def test_onboarding_guide_until_done(tmp_path, monkeypatch):
     assert plug.setup_section() == ""
     text = plug.prompt_section()
     assert "Managing yourself (Ada)" in text and "Upgrade available" in text and len(text) <= 4000
+    assert "if they agree." in text and "x" * 300 in text  # the guide leaves room for the news about an update
     (tmp_path / "rurbot.toml").write_text('[user]\nname = "tester"\nname_from = "login"\n')
     assert "only their computer login" in plug.setup_section()
     (tmp_path / "rurbot.toml").write_text('[user]\nname = "Alex"\nname_from = "user"\n')
@@ -404,6 +405,29 @@ def test_uninstall_stops_programs_running_from_rurbots_folders(tmp_path, monkeyp
     finally:
         other.kill()
         helper.kill()
+
+
+def test_uninstalling_deletes_the_browsers_sign_ins(tmp_path, monkeypatch):
+    """Also when the user keeps the memory and chats: "not working sign-ins", says the README."""
+    import types
+    from rurbot import desktop, restore, schedule, state as state_mod, uninstall, upgrade
+    from rurbot.memory import server
+    from rurbot.paths import Paths
+    monkeypatch.setenv("HOME", str(tmp_path))
+    nothing = types.SimpleNamespace(uninstall=lambda name: None, stop=lambda name: None, is_running=lambda name: False)
+    monkeypatch.setattr(uninstall, "ServiceManager", lambda paths: nothing)
+    monkeypatch.setattr(uninstall, "stop_leftover_processes", lambda paths: 0)
+    for module, name in ((schedule, "remove"), (desktop, "remove"), (desktop, "remove_legacy_apparmor"),
+                         (restore, "keep_chats"), (upgrade, "delete_old_programs")):
+        monkeypatch.setattr(module, name, lambda *a, **k: None)
+    monkeypatch.setattr(server, "client", lambda *a, **k: types.SimpleNamespace(health=lambda: False))
+    monkeypatch.setattr("builtins.input", lambda prompt="": "uninstall")
+    paths = Paths(tmp_path / ".rurbot")
+    (paths.home / "browser" / "Default").mkdir(parents=True)
+    (paths.home / "browser" / "Default" / "Cookies").write_text("x")
+    state_mod.save(paths.state_file, state_mod.load(paths.state_file))
+    uninstall.run(paths, keep_data=True)
+    assert not (paths.home / "browser").exists() and paths.state_file.exists()
 
 
 def test_the_guide_covers_waiting_conversations_and_a_long_update_note(monkeypatch):

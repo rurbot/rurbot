@@ -244,6 +244,10 @@ def locked() -> bool:
 _BROWSER_NAMES = {"open", "exec", "eval", "compile", "getattr", "setattr", "delattr", "globals", "locals", "vars",
                   "breakpoint", "os", "sys", "socket", "subprocess", "shutil", "pathlib", "Path", "importlib", "ctypes",
                   "urllib", "requests", "http", "asyncio", "multiprocessing", "signal", "builtins"}
+_BROWSER_MODULES = ("json", "re", "time", "math", "datetime")
+# of urllib only what turns text into addresses and back; other parts of it open addresses and files
+_URL_TEXT = {"quote", "quote_plus", "unquote", "unquote_plus", "urlencode", "urljoin", "urlparse", "urlsplit", "urlunparse",
+             "urlunsplit", "parse_qs", "parse_qsl"}
 
 
 def _plain_browser_code(code: str) -> bool:
@@ -252,17 +256,23 @@ def _plain_browser_code(code: str) -> bool:
         tree = ast.parse(code)
     except (SyntaxError, ValueError):
         return False
-    for n in ast.walk(tree):
-        if isinstance(n, ast.Import) and any(a.name not in ("json", "re", "time", "math") for a in n.names):
+    nodes = list(ast.walk(tree))
+    url = {a.asname or a.name for n in nodes if isinstance(n, ast.Import) for a in n.names if a.name == "urllib.parse"}
+    fine = {id(n.value if isinstance(n.value, ast.Name) else n.value.value) for n in nodes
+            if isinstance(n, ast.Attribute) and n.attr in _URL_TEXT and ast.unparse(n.value) in url}
+    for n in nodes:
+        if isinstance(n, ast.Import) and any(a.name not in (*_BROWSER_MODULES, "urllib.parse") for a in n.names):
             return False
-        if isinstance(n, ast.ImportFrom) and n.module not in ("json", "re", "time", "math"):
+        if isinstance(n, ast.ImportFrom) and n.module not in _BROWSER_MODULES and not (
+                n.module == "urllib.parse" and all(a.name in _URL_TEXT for a in n.names)):
             return False
-        if isinstance(n, ast.Name) and (n.id in _BROWSER_NAMES or n.id.startswith("__")):
+        if isinstance(n, ast.Name) and id(n) not in fine and (n.id in _BROWSER_NAMES or n.id in url or n.id.startswith("__")):
             return False
         if isinstance(n, ast.Attribute) and (n.attr.startswith("__") or n.attr in _BROWSER_NAMES - {"open"}):
             return False
+        # files and settings of the browser, and its cookies: they are the user's sign-ins
         if isinstance(n, ast.Constant) and isinstance(n.value, str) and re.search(
-                r"file:|chrome:|view-source:", n.value, re.I):
+                r"\bfile:|\bchrome:|view-source:|get(all)?cookies|document\.cookie|cookiestore", n.value, re.I):
             return False
     return True
 
@@ -308,6 +318,20 @@ def _other_tool(tool_name: str, args: dict):
             return None
         detail = _show(" ".join(f"{k}={v}" for k, v in args.items() if isinstance(v, (str, int, bool))))
         return _approve(f"rurbot wants to {what}:\n{detail}", tool_name)
+    if tool_name == "browser_exec":
+        # Hermes remembers "in a window or hidden" and the idle time from its first conversation; the pack may be newer
+        try:
+            from browser import session, session_cloud
+            session_cloud.reset_caches()
+            session.BROWSER_SESSION_INACTIVITY_TIMEOUT = session._get_session_inactivity_timeout()
+        except Exception:  # noqa: BLE001  (the browser then keeps the older settings until rurbot restarts)
+            pass
+    if tool_name == "web_search" and importlib.util.find_spec("ddgs") is None:
+        try:  # the search pack was added while this assistant was running: Hermes can move to the folder with its library
+            from hermes_cli.plugins_loader import adopt_published_dependencies
+            adopt_published_dependencies()
+        except Exception:  # noqa: BLE001  (searching then works after a restart)
+            pass
     if not locked():
         return None
     if tool_name == "browser_exec":
@@ -470,6 +494,19 @@ def prompt_section(_session_info=None) -> str:
                "Mention it once, briefly; the user said they will ask when they want it.")
         parts.append("## Upgrade available\n" + how + "\n" + str(up["pending"])[:1200])  # a long note is cut, not `how`
     return "\n\n".join(parts)[:SECTION_MAX]
+
+
+WEB_GUIDE = """## The web
+- With the browser pack, web pages open in a window the user can see. It has its own profile, which keeps sign-ins.
+  When a site asks to sign in or to show you're human, ask the user to do that in this window, wait for their
+  answer, then go on; never try to get around such a check.
+- If `web_search` fails or finds nothing, don't repeat it: search engines often refuse programs. With the browser pack,
+  open https://duckduckgo.com/?q=<words> with `browser_exec` and read the results there.
+- Read web pages with `web_extract` or `browser_exec`, not with curl or a script in the terminal: many sites refuse those."""
+
+
+def web_section(_session_info=None) -> str:
+    return WEB_GUIDE
 
 
 def setup_section(_session_info=None) -> str:
@@ -659,6 +696,11 @@ def _search_quietly() -> None:
 
 def register(ctx):
     ctx.register_hook("pre_tool_call", guard)  # the guard first: it must load even if the rest fails
+    if not os.environ.get("RURBOT_INSTALLING"):
+        try:  # an interrupted installation, or Hermes' own repair, leaves a record that switches them on again
+            box.own_updates(_rurbot_home() / "hermes" / "hermes-agent", False)
+        except Exception:  # noqa: BLE001  (no record to correct; the health check reports it)
+            pass
     if WINDOWS:
         try:
             _search_quietly()
@@ -688,8 +730,8 @@ def register(ctx):
     reg = getattr(ctx, "register_system_prompt_section", None)
     if reg is None:
         return
-    for sid, fn in (("rurbot.self", prompt_section), ("rurbot.setup", setup_section), ("rurbot.canon", canon_section),
-                    ("rurbot.projects", projects_section)):
+    for sid, fn in (("rurbot.self", prompt_section), ("rurbot.web", web_section), ("rurbot.setup", setup_section),
+                    ("rurbot.canon", canon_section), ("rurbot.projects", projects_section)):
         try:
             reg(sid, fn, position="after_memory", max_chars=SECTION_MAX)
         except TypeError:

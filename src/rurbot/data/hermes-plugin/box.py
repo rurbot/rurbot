@@ -12,8 +12,11 @@ from __future__ import annotations
 
 import datetime
 import importlib.util
+import json
 import os
+import re
 import shutil
+import socket
 import subprocess
 import sys
 import tomllib
@@ -25,6 +28,7 @@ SYSTEM = ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/opt", "
           "/run/systemd/resolve", "/run/resolvconf", "/var/lib/dpkg", "/var/lib/rpm", "/var/lib/pacman", "/var/lib/snapd")
 DEVICES = ("/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty", "/dev/ptmx",
            "/dev/shm", "/dev/fd")  # not /dev/pts: those are the user's open terminals
+X11 = "/tmp/.X11-unix/X"
 
 
 def rurbot_home() -> Path:
@@ -35,6 +39,21 @@ def rurbot_home() -> Path:
         return Path(get_hermes_home()).parent
     except ImportError:
         return Path.home() / ".rurbot"
+
+
+def own_updates(agent: Path, on: bool) -> None:
+    """Hermes' app and terminal offer Hermes' own updates, which would leave the version rurbot tested. Hermes' record
+    of how it was installed can say that a build gets none; then it neither offers nor runs them. Its installer
+    needs the ordinary record: with the other one it leaves out its launcher."""
+    f = agent / "install-stamp.json"
+    source, mechanism = ("git", "self") if on else ("commit-build", "external")
+    stamp = json.loads(f.read_text(encoding="utf-8-sig"))
+    if (stamp.get("source"), stamp.get("updateMechanism")) == (source, mechanism):
+        return
+    stamp.update(source=source, updateMechanism=mechanism)
+    new = f.with_name(f.name + ".new")
+    new.write_text(json.dumps(stamp, indent=2) + "\n", encoding="utf-8")
+    new.replace(f)
 
 
 def access(home: Path) -> dict:
@@ -87,7 +106,8 @@ def dirs(home: Path) -> tuple[Path, Path]:
     return own, scratch
 
 
-def prefix(home: Path, *, extra_ro: tuple[str, ...] = (), extra_rw: tuple[str, ...] = (), sockets: bool = False) -> tuple[str, ...]:
+def prefix(home: Path, *, extra_ro: tuple[str, ...] = (), extra_rw: tuple[str, ...] = (), sockets: bool = False,
+           screen: bool = False) -> tuple[str, ...]:
     own, scratch = dirs(home)
     ro, rw = allowed(home)
     args = [sys.executable, "-I", "-S", str(LOCK)]
@@ -97,7 +117,7 @@ def prefix(home: Path, *, extra_ro: tuple[str, ...] = (), extra_rw: tuple[str, .
     for p in (*rw, *extra_rw):
         args += ["--files" if p in plain else "--rw", p]
     args += ["--env", f"HOME={own}", "--env", f"TMPDIR={scratch}"]
-    return (*args, *(["--sockets"] if sockets else []), "--")
+    return (*args, *(["--sockets"] if sockets else []), *(["--screen"] if screen else []), "--")
 
 
 def nested_git(home: Path) -> str:
@@ -279,13 +299,43 @@ def environment_text(home: Path) -> str:
     return "\n".join(lines)
 
 
+def screen_open(env: dict[str, str]) -> bool:
+    """A desktop is there to show a window on. rurbot's service outlives the desktop session it was started in; the
+    screen in its variables, or the key to it, can be gone."""
+    places = []
+    x = re.fullmatch(r"(?:unix)?:(\d+)(?:\.\d+)?", env.get("DISPLAY", ""))
+    if x and os.path.exists(env.get("XAUTHORITY") or "/"):
+        places.append(X11 + x[1])
+    if env.get("WAYLAND_DISPLAY"):
+        places.append(os.path.join(env.get("XDG_RUNTIME_DIR") or "/", env["WAYLAND_DISPLAY"]))
+    for place in places:
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(2)
+            try:
+                s.connect(place)
+                return True
+            except OSError:
+                continue
+    return False
+
+
+def session_screen() -> dict[str, str]:
+    """The screen of the desktop session that is open now, which desktops tell systemd when someone logs in."""
+    try:
+        said = subprocess.run(["systemctl", "--user", "show-environment"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    got = dict(line.split("=", 1) for line in said.splitlines() if "=" in line)
+    return {k: got[k] for k in ("DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR") if got.get(k)}
+
+
 def lock_browser() -> None:
     """Start Hermes' browser helper, and the browser itself, through the lock. Raises when Hermes' code isn't what this was written for;
     the guard then refuses the browser tool instead of running it unlocked."""
     from browser import launcher
     from tools import browser_use_cli as b
     real = b._run_cli_killing_process_group
-    real_spawn = launcher._spawn
+    real_spawn, has_display = launcher._spawn, launcher._has_display
     if getattr(real, "rurbot_locked", False):
         return
     parts = tuple(str(Path(m.__file__).parent) for m in (launcher, b))  # the helper loads files of Hermes from there
@@ -305,8 +355,20 @@ def lock_browser() -> None:
     def spawn(argv, env, user_data_dir):  # so a page can't show the user's files (file://...)
         # /proc: the browser sets up its own sandbox for web pages there, and doesn't start without it. System
         # settings there stay read-only for a normal user, and the lock keeps it out of other programs' memory.
-        return real_spawn([*prefix(rurbot_home(), extra_rw=(str(user_data_dir), "/proc"), sockets=True), *argv], env,
-                          user_data_dir)
+        key, argv = Path.home() / ".Xauthority", list(argv)
+        if key.exists():  # where X programs look by themselves; inside the lock HOME is another folder
+            env = {"XAUTHORITY": str(key), **env}
+        window = "--headless=new" not in argv and screen_open(env)
+        if not window and "--headless=new" not in argv:
+            argv.insert(1, "--headless=new")
+        return real_spawn([*prefix(rurbot_home(), extra_rw=(str(user_data_dir), "/proc"), sockets=True, screen=window,
+                                   extra_ro=(env["XAUTHORITY"],) if window and env.get("XAUTHORITY") else ()), *argv],
+                          env, user_data_dir)
     spawn.rurbot_locked = True
-    launcher._spawn = spawn
+
+    def look_for_a_screen(env):  # Hermes asks this only when the browser should be visible, and starts it with this env
+        if not screen_open(env):
+            env.update(session_screen())
+        return has_display(env)
+    launcher._spawn, launcher._has_display = spawn, look_for_a_screen
     b._run_cli_killing_process_group = locked

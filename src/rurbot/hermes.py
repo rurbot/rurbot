@@ -70,22 +70,31 @@ def installed_commit(paths: Paths) -> str:
     return cp.stdout.strip() if cp.returncode == 0 else ""
 
 
+def _record(paths: Paths) -> dict[str, Any]:
+    """Hermes' record of how it was installed. Its installer writes it last: {} means it didn't finish."""
+    try:
+        got = json.loads((paths.hermes_agent / "install-stamp.json").read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def version_check(paths: Paths, bundle: dict[str, Any]) -> tuple[str, str]:
+    h, have = bundle["hermes"], installed_commit(paths)
+    if have != h["commit"]:
+        return "fail", f"Hermes commit {have[:10] or 'missing'} != bundle {h['commit'][:10]}"
+    if _record(paths).get("updateMechanism") != "external":
+        return "fail", ("Hermes could update itself to a version rurbot doesn't work with; \"Repair the installation\" "
+                        "in rurbot Repair switches that off")
+    return "ok", f"{h['tag']} ({have[:10]})"
+
+
 def own_updates(paths: Paths, on: bool) -> None:
-    """Hermes' app and terminal offer Hermes' own updates, which would leave the version rurbot tested. Hermes' record
-    of how it was installed can say that a build gets none; then it neither offers nor runs them. Its installer
-    needs the ordinary record: with the other one it leaves out its launcher."""
-    f = paths.hermes_agent / "install-stamp.json"
-    source, mechanism = ("git", "self") if on else ("commit-build", "external")
-    if on and not f.exists():
+    from . import access
+    if on and not (paths.hermes_agent / "install-stamp.json").exists():
         return
     try:
-        stamp = json.loads(f.read_text(encoding="utf-8-sig"))
-        if (stamp.get("source"), stamp.get("updateMechanism")) == (source, mechanism):
-            return
-        stamp.update(source=source, updateMechanism=mechanism)
-        new = f.with_name(f.name + ".new")
-        new.write_text(json.dumps(stamp, indent=2) + "\n", encoding="utf-8")
-        new.replace(f)
+        access.box().own_updates(paths.hermes_agent, on)
     except (OSError, ValueError, AttributeError) as exc:
         if not on:
             warn(f"couldn't switch off Hermes' own updates ({exc}); don't use its update button")
@@ -93,7 +102,7 @@ def own_updates(paths: Paths, on: bool) -> None:
 
 def install(paths: Paths, bundle: dict[str, Any]) -> str:
     h = bundle["hermes"]
-    if installed_commit(paths) == h["commit"] and paths.hermes_bin.exists():
+    if installed_commit(paths) == h["commit"] and paths.hermes_bin.exists() and _record(paths):
         own_updates(paths, False)
         ok(f"Hermes Agent {h['tag']} already installed")
         return h["commit"]
@@ -101,25 +110,26 @@ def install(paths: Paths, bundle: dict[str, Any]) -> str:
     cache = paths.home / "cache"
     before, user_path = snapshot_shims(), windows.user_path()
     own_updates(paths, True)
+    installer_env = {**env(paths), "RURBOT_INSTALLING": "1"}  # rurbot's plugin then leaves Hermes' record alone
     try:
         if platform_info.system() == "windows":
             script = download.fetch(bundle_mod.hermes_url(bundle, "install_ps1"), cache / "install-hermes.ps1",
                                     h.get("install_ps1_sha256"))
             run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script),
                  "-Commit", h["commit"], "-HermesHome", str(paths.hermes_home), "-NonInteractive",
-                 "-SkipBrowser", "-SkipComputerUse", "-NoGatewayService"], env=env(paths), quiet=True, timeout=3600)
+                 "-SkipBrowser", "-SkipComputerUse", "-NoGatewayService"], env=installer_env, quiet=True, timeout=3600)
         else:
             script = download.fetch(bundle_mod.hermes_url(bundle), cache / "install-hermes.sh", h.get("install_sh_sha256"))
             args = ["bash", str(script), "--commit", h["commit"], "--hermes-home", str(paths.hermes_home),
                     "--dir", str(paths.hermes_agent), "--non-interactive", "--skip-browser", "--skip-computer-use",
                     "--no-gateway-service"]
             try:
-                run(args, env=env(paths), quiet=True, timeout=3600)
+                run(args, env=installer_env, quiet=True, timeout=3600)
             except RurbotError as exc:  # its own downloads may hit a busy server; once more after a pause
                 import time
                 warn(f"Hermes' installer stopped ({str(exc)[:200]}); trying again in 30 seconds")
                 time.sleep(30)
-                run(args, env=env(paths), quiet=True, timeout=3600)
+                run(args, env=installer_env, quiet=True, timeout=3600)
     finally:
         windows.restore_user_path(user_path, str(paths.hermes_home / "bin"))
         restored = restore_shims(before)

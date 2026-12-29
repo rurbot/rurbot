@@ -46,7 +46,22 @@ WING_NEW = """    <div aria-label="rurbot" className={cn('rurbot-wing', classNam
     </div>"""
 
 # (file under apps/desktop, exact text, replacement); each must match exactly once
+UPDATES = 'rurbot updates itself and Hermes together. Look for an update on its page "Health & backup".'
 EDITS = [
+    # the app asks this for updates: "external" = it neither offers nor runs any. Hermes changes only with rurbot.
+    ("scripts/write-build-stamp.mjs", "    '': 'self',\n", "    '': 'external',\n"),
+    ("electron/updater/external.ts", "'Updates are managed by the package owner outside this app.'", f"'{UPDATES}'"),
+    # the second offer, on "About & Updates" under "Machines", comes from the assistant's side
+    ("src/store/updates-backend-check.ts",
+     "export function mapBackendCheck(res: BackendUpdateCheckResponse): DesktopUpdateStatus {\n",
+     "export function mapBackendCheck(res: BackendUpdateCheckResponse): DesktopUpdateStatus {\n"
+     "  res = { ...res, can_apply: false, update_available: false, channel_selectable: false, behind: null,\n"
+     f"    message: '{UPDATES}' }}\n"),
+    ("electron/desktop-uninstall.ts", """      'Another package manager installed this Hermes desktop app. ' +
+      'Uninstall it with that package manager, the same way you installed it.'
+""", """      'To uninstall rurbot, run "rurbot uninstall" in a terminal. ' +
+      'It keeps your memory and chats unless you ask it to delete them.'
+"""),
     ("index.html", "<title>Hermes</title>", "<title>rurbot</title>"),
     ("src/store/browser-tab-title.ts", "const APP_NAME = 'Hermes'", "const APP_NAME = 'rurbot'"),
     ("src/lib/machine-label.ts", "export const DEFAULT_AGENT_NAME = 'Hermes'",
@@ -153,7 +168,9 @@ def apply(desktop: Path) -> dict[str, object]:
 def restore(repo: Path) -> None:
     """Put the Hermes checkout back as it was (tracked files from git, the added files removed)."""
     subprocess.run(["git", "-C", str(repo), "checkout", "--", "apps/desktop/assets", "apps/desktop/public",
-                    "apps/desktop/src", "apps/desktop/index.html"], capture_output=True, check=False)
+                    "apps/desktop/src", "apps/desktop/index.html", "apps/desktop/scripts",
+                    "apps/desktop/electron"],
+                   capture_output=True, check=False)
     # pictures the patch added where Hermes has none (rurbot-mark.svg, or one a newer Hermes dropped)
     subprocess.run(["git", "-C", str(repo), "clean", "-fq", "--", *(f"apps/desktop/{dest}" for _, dest in ASSETS)],
                    capture_output=True, check=False)

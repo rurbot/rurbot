@@ -5,6 +5,7 @@
 
 import datetime
 import importlib.util
+import json
 import subprocess
 from pathlib import Path
 
@@ -168,6 +169,107 @@ def test_the_tool_refuses_what_the_list_refuses_even_without_the_guard(plug, mon
 
 
 # ------------------------------------------------------------------------------ the other tools
+@pytest.mark.linux
+def test_the_browser_asks_before_it_hands_over_sign_ins(plug):
+    """The visible browser keeps its profile, so its cookies are the user's sign-ins. Cookie banners are everyday."""
+    plug.BROWSER_LOCKED[0] = True
+    for code in ("print(cdp('Storage.getCookies'))", "cdp('Network.getAllCookies')", "x = js('document.cookie')",
+                 "cdp('Network.getCookies', urls=['https://bank.example'])", "js('cookieStore.getAll()')"):
+        assert plug.guard("browser_exec", {"code": code})["action"] == "approve", code
+    for code in ("js(\"document.querySelector('.cookie-accept').click()\")", "cdp('Accessibility.getFullAXTree')"):
+        assert plug.guard("browser_exec", {"code": code}) is None, code
+
+
+def test_a_browser_pack_added_during_a_chat_counts_at_once(plug, monkeypatch):
+    """Hermes keeps "in a window or hidden", and when an idle browser closes, from its first conversation on. The pack is
+    usually added in a later one, and the window would close while the user signs in."""
+    import sys
+    import types
+    reread = []
+    cloud = types.ModuleType("browser.session_cloud")
+    cloud.reset_caches = lambda: reread.append(True)
+    session = types.ModuleType("browser.session")
+    session.BROWSER_SESSION_INACTIVITY_TIMEOUT = 120
+    session._get_session_inactivity_timeout = lambda: 900
+    package = types.ModuleType("browser")
+    package.session_cloud, package.session = cloud, session
+    monkeypatch.setitem(sys.modules, "browser", package)
+    monkeypatch.setitem(sys.modules, "browser.session", session)
+    monkeypatch.setitem(sys.modules, "browser.session_cloud", cloud)
+    plug.guard("web_search", {"query": "x"})
+    assert reread == []
+    plug.guard("browser_exec", {"code": "new_tab('https://x.org')"})
+    assert reread == [True] and session.BROWSER_SESSION_INACTIVITY_TIMEOUT == 900
+
+
+def test_a_search_pack_added_during_a_chat_counts_at_once(plug, monkeypatch):
+    """Hermes puts a new library into a new folder, and the assistant that is running keeps the old one: every search said
+    "ddgs package is not installed" until rurbot restarted, though the pack had just passed its check."""
+    import importlib.util
+    import sys
+    import types
+    moved, there = [], []
+    loader = types.ModuleType("hermes_cli.plugins_loader")
+    loader.adopt_published_dependencies = lambda: moved.append(True)
+    monkeypatch.setitem(sys.modules, "hermes_cli", types.ModuleType("hermes_cli"))
+    monkeypatch.setitem(sys.modules, "hermes_cli.plugins_loader", loader)
+    real = importlib.util.find_spec
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a: (there or None) if name == "ddgs" else real(name, *a))
+    plug.guard("read_file", {"path": "/tmp/x"})
+    assert moved == []
+    assert plug.guard("web_search", {"query": "x"}) is None and moved == [True]
+    there.append("ddgs")  # nothing is missing any more: the folder stays as it is
+    assert plug.guard("web_search", {"query": "x"}) is None and moved == [True]
+
+
+def test_every_start_switches_hermes_own_updates_off(plug, home, monkeypatch):
+    """Hermes writes a record that switches them on after an interrupted installation and after its own repair. The
+    app then offers a version rurbot doesn't work with."""
+    class Ctx:
+        def __getattr__(self, name):
+            return lambda *a, **k: None
+    record = home.hermes_agent / "install-stamp.json"
+    record.parent.mkdir(parents=True, exist_ok=True)
+    plug.register(Ctx())  # none there: nothing to correct, and the start goes on
+    record.write_text(json.dumps({"commit": "a6a7", "source": "git", "updateMechanism": "self"}))
+    monkeypatch.setenv("RURBOT_INSTALLING", "1")  # Hermes' installer is running and needs the ordinary record
+    plug.register(Ctx())
+    assert json.loads(record.read_text())["updateMechanism"] == "self"
+    monkeypatch.delenv("RURBOT_INSTALLING")
+    plug.register(Ctx())
+    assert json.loads(record.read_text()) == {"commit": "a6a7", "source": "commit-build", "updateMechanism": "external"}
+
+
+def test_the_assistant_knows_the_user_can_help_in_the_browser_window(plug):
+    said = " ".join(plug.web_section().split())
+    assert "window the user can see" in said and "never try to get around" in said
+
+
+def test_the_assistant_knows_how_to_search_when_the_engines_refuse(plug):
+    """They refuse the search library as a robot, and answer a browser with a window."""
+    said = " ".join(plug.web_section().split())
+    assert "`web_search` fails or finds nothing" in said and "https://duckduckgo.com/?q=" in said
+    assert "not with curl" in said  # sites refuse it, and it led to a question about rurbot's settings folder
+
+
+@pytest.mark.linux
+def test_everyday_browsing_never_asks(plug):
+    """Real code of the assistant, which stopped in the middle of a question about the news."""
+    plug.BROWSER_LOCKED[0] = True
+    for code in ("import urllib.parse\nq=urllib.parse.quote('баница')\ngoto_url('https://duckduckgo.com/?q='+q)",
+                 "from urllib.parse import quote_plus, urlencode\nnew_tab('https://x.org/?' + urlencode({'q': 'a b'}))",
+                 "import urllib.parse as up, json\nprint(up.urljoin('https://x.org', '/a'), up.unquote('%20'))",
+                 "from datetime import datetime, timedelta\nprint(datetime.now() - timedelta(days=1))",
+                 "js(\"({profile: document.title})\")"):
+        assert plug.guard("browser_exec", {"code": code}) is None, code
+    for code in ("import urllib.request\nurllib.request.urlopen('https://x.org')", "import urllib\nurllib.parse.quote('a')",
+                 "import urllib.parse\nurllib.request.urlopen('https://x.org')", "import urllib.parse as up\nup.types.CodeType",
+                 "import urllib.parse as up\nx = up", "from urllib.parse import types", "from urllib import request",
+                 "import urllib.parse\nurllib.parse.warnings", "import datetime as d\nd.sys.modules", "js('open(\"file:///etc\")')",
+                 "goto_url('FILE:/etc/passwd')"):
+        assert plug.guard("browser_exec", {"code": code})["action"] == "approve", code
+
+
 @pytest.mark.linux
 def test_the_browser_helper_asks_for_more_than_web_pages(plug):
     code = lambda c: plug.guard("browser_exec", {"code": c})  # noqa: E731

@@ -3,7 +3,7 @@
 
 """Run one command with access to only the files it was given. Linux enforces it, not a check of the text.
 
-    python -I -S lock.py [--ro PATH]... [--rw PATH]... [--files PATH]... [--env K=V]... [--sockets] -- COMMAND ARG...
+    python -I -S lock.py [--ro PATH]... [--rw PATH]... [--files PATH]... [--env K=V]... [--sockets] [--screen] -- COMMAND ARG...
 
 - Landlock: every file not under a --ro, --rw or --files path is refused, for the command and all it starts.
   --files is --rw for ordinary files and folders only: no links, pipes or sockets, and nothing moved in from
@@ -11,6 +11,7 @@
 - No new privileges: sudo and other setuid programs can't raise rights.
 - seccomp: no local (Unix) sockets, unless --sockets. Through them a command could ask systemd, Docker or the
   desktop to run something outside the lock. Internet connections work.
+- --screen: sockets that have no file can be reached too. A window needs that: the X screen listens on one.
 
 It starts nothing if any part can't be set up. Standard library only: it runs before every command."""
 
@@ -48,12 +49,13 @@ def _check(result: int, what: str) -> int:
     return result
 
 
-def _restrict_files(ro: list[str], rw: list[str], files: list[str]) -> None:
+def _restrict_files(ro: list[str], rw: list[str], files: list[str], screen: bool) -> None:
     version = abi()
     if version < MIN_ABI:
         raise OSError(f"this Linux kernel can't lock files (Landlock {version}, needs {MIN_ABI}: Linux 6.2 or newer)")
     everything = (1 << (16 if version >= 5 else 15)) - 1
-    scope = 3 if version >= 6 else 0  # no abstract sockets or signals to programs outside the lock
+    # no signals to programs outside the lock (2), and no abstract sockets (1) unless it opens a window
+    scope = 0 if version < 6 else 2 if screen else 3
     attr = struct.pack("=QQQ", everything, 0, scope)[: 24 if version >= 6 else 8]
     ruleset = _check(_libc.syscall(ctypes.c_long(CREATE_RULESET), attr, ctypes.c_size_t(len(attr)),
                                    ctypes.c_uint32(0)), "landlock ruleset")
@@ -95,11 +97,11 @@ def _no_local_sockets() -> None:
                        ctypes.c_ulong(0), ctypes.c_ulong(0)), "seccomp")
 
 
-def restrict(ro: list[str], rw: list[str], files: list[str], sockets: bool = False) -> None:
+def restrict(ro: list[str], rw: list[str], files: list[str], sockets: bool = False, screen: bool = False) -> None:
     """Lock this process and everything it starts, for good."""
     _check(_libc.prctl(38, ctypes.c_ulong(1), ctypes.c_ulong(0), ctypes.c_ulong(0), ctypes.c_ulong(0)),
            "no-new-privileges")
-    _restrict_files(ro, rw, files)
+    _restrict_files(ro, rw, files, screen)
     if not sockets:
         _no_local_sockets()
 
@@ -108,10 +110,13 @@ def main(argv: list[str]) -> None:
     ro: list[str] = []
     rw: list[str] = []
     files: list[str] = []
-    sockets, i = False, 0
+    sockets, screen, i = False, False, 0
     while i < len(argv) and argv[i] != "--":
         if argv[i] == "--sockets":
             sockets, i = True, i + 1
+            continue
+        if argv[i] == "--screen":
+            screen, i = True, i + 1
             continue
         value = argv[i + 1]
         if argv[i] == "--ro":
@@ -130,7 +135,7 @@ def main(argv: list[str]) -> None:
     if not command:
         raise SystemExit("rurbot lock: no command")
     try:
-        restrict(ro, rw, files, sockets)
+        restrict(ro, rw, files, sockets, screen)
     except OSError as exc:
         print(f"rurbot lock: nothing was run, the lock couldn't be set up ({exc})", file=sys.stderr)
         raise SystemExit(126) from None
