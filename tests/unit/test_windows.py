@@ -503,3 +503,16 @@ def test_without_short_names_the_installer_says_so_at_once(odd_home, monkeypatch
     monkeypatch.setattr(windows, "_short_name", lambda p: p)
     with pytest.raises(RurbotError, match="letters"):
         windows.check_names(odd_home)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' limit of 260 characters for a path")
+def test_a_folder_with_very_long_paths_is_deleted_completely(tmp_path):
+    from rurbot import files
+    deep = "\\\\?\\" + str(tmp_path / "trial")
+    for _ in range(4):
+        deep += "\\" + "a" * 80
+    os.makedirs(deep)
+    with open(deep + "\\file.txt", "w") as f:
+        f.write("x")
+    files.delete_folder(tmp_path / "trial")
+    assert not (tmp_path / "trial").exists()

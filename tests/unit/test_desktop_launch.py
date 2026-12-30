@@ -185,6 +185,9 @@ def test_a_missing_app_is_a_failure_on_a_desktop_where_one_exists(paths, monkeyp
     st["hermes"]["commit"] = "a" * 40
     app = next(c for c in doctor.checks(paths, st) if c.name == "desktop app")
     assert app.status == "fail" and app.detail.startswith("desktop app missing")
+    with monkeypatch.context() as m:  # `rurbot sandbox` leaves the app out: its tests must still run
+        m.setenv("RURBOT_SANDBOX", "1")
+        assert next(c for c in doctor.checks(paths, st) if c.name == "desktop app").status == "warn"
     monkeypatch.setattr(desktop, "_source", lambda b, c: None)  # no app for this system: chatting in a terminal
     app = next(c for c in doctor.checks(paths, st) if c.name == "desktop app")
     assert app.status == "warn"

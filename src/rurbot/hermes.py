@@ -246,6 +246,14 @@ def load_policy() -> dict[str, Any]:
         return tomllib.load(f)
 
 
+# Tools that Hermes shows only after a search for them, up to three steps. This is its own list (tools.tool_search.defer)
+# without session_search: the assistant seldom took those steps to search old chats, so answers were missed.
+HIDDEN_TOOLS = ("computer_use", "image_generate", "todo_list", "process_manage", "cronjob_manage", "browser_vault",
+                "text_to_speech", "drive_preview", "gui_tour", "desktop_preview", "annotate_preview", "manage_catalog",
+                "show_tip", "desktop_project", "close_terminal", "set_theme", "read_terminal", "read_window_below",
+                "focus_pane")
+
+
 def desired_settings(st: dict[str, Any]) -> dict[str, Any]:
     pol = load_policy()
     want: dict[str, Any] = dict(pol["hermes"])
@@ -255,6 +263,7 @@ def desired_settings(st: dict[str, Any]) -> dict[str, Any]:
     want.update(access.settings(st))
     want["security.allow_private_urls"] = st.get("network", {}).get("allow_lan", False)
     want["web.keyless_rescue"] = True  # Hermes' default, written out: rurbot up to 0.1.0a9 saved False
+    want["tools.tool_search.defer"] = list(HIDDEN_TOOLS)
     want["skills.create_dir"] = None  # filled by caller with a path
     want["skills.external_dirs"] = None  # filled by caller with paths
     want["timezone"] = st["user"].get("timezone") or None
@@ -337,7 +346,21 @@ def install_bundled_skills(paths: Paths) -> int:
     return sum(1 for _ in dest.rglob("SKILL.md"))
 
 
+def plugin_settings_file(paths: Paths) -> Path:
+    return paths.hermes_home / "hindsight" / "config.json"
+
+
+def write_plugin_config(paths: Paths, st: dict[str, Any]) -> None:
+    f = plugin_settings_file(paths)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(plugin_config(paths, st), indent=2) + "\n")
+
+
 def plugin_config(paths: Paths, st: dict[str, Any]) -> dict[str, Any]:
+    from .memory import server
+    # Leaves out what doesn't fit the message at all. Kept low, because a stricter score also drops facts that are needed.
+    # Only the ONNX re-ranker gives such scores: with "rrf" Hindsight would drop facts by their rank.
+    lowest = {"recall_min_scores": {"reranker": 0.01}} if server.reranker(st) == "onnx" else {}
     return {
         "mode": "local_external",
         "api_url": f"http://127.0.0.1:{st['memory']['port']}",
@@ -346,6 +369,8 @@ def plugin_config(paths: Paths, st: dict[str, Any]) -> dict[str, Any]:
         "memory_mode": "hybrid",
         "auto_recall": True,
         "auto_retain": True,
+        "recall_sync": True,  # facts for this message; upstream's default brings those for the message before
+        **lowest,
         "recall_budget": "mid",
         "reflect_budget": "low",
         "recall_types": "observation,world,experience",
@@ -382,9 +407,7 @@ def install_memory_plugin(paths: Paths, bundle: dict[str, Any], st: dict[str, An
                *(("--force",) if present else ()), timeout=1200)
         if plugin_revision(paths, name) != ref:
             raise RurbotError(f"the memory plugin did not install at the tested revision {ref[:10]}")
-    cfg = paths.hermes_home / "hindsight" / "config.json"
-    cfg.parent.mkdir(parents=True, exist_ok=True)
-    cfg.write_text(json.dumps(plugin_config(paths, st), indent=2) + "\n")
+    write_plugin_config(paths, st)
     ok("memory plugin connected to rurbot's memory server")
 
 
@@ -406,6 +429,9 @@ Follow the current standing rules in wiki/me/rules.md supplied with the user's o
 Memory
 - Long-term memory is automatic. Use `hindsight_recall` for facts, `hindsight_reflect` for synthesis,
   and the page tools for the user's profile, projects, environment and procedures.
+- Facts from memory come with each message. If they answer a question about the past clearly, answer. If they
+  don't, use `session_search` in the old chats with the two or three rarest words, once or twice. Only then say
+  that nothing is known.
 - The user's own canon is the wiki at {data}/wiki (Markdown in git). When the user states something
   durable about themselves, a project or a person, offer to write or update a page there.
 - Never store secret values (passwords, keys, tokens) anywhere. Suggest a password manager instead.

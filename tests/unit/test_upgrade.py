@@ -545,3 +545,23 @@ def test_forgetting_waits_for_it_too(home, monkeypatch, just_stopped, works):
             ops._rebuild_fresh(home, {}, home.home / "a.zip")
         assert (home.hs_pgdata / "old").exists()  # the memories from before are back in place
     assert len(just_stopped) == 3
+
+
+def test_a_trial_installation_takes_its_helpers_with_it(tmp_path, monkeypatch):
+    """Hermes' gateway goes on for a while. On Windows its open files kept the folder there, with a copy of the AI key."""
+    import subprocess
+    import sys
+    from rurbot import schedule, service, upgrade
+    home = tmp_path / "rurbot-sandbox-x"
+    (home / "hermes").mkdir(parents=True)
+    helper = home / "hermes" / "helper.py"
+    helper.write_text("import time; time.sleep(60)")
+    monkeypatch.setattr(service.ServiceManager, "uninstall", lambda self, name: None)
+    monkeypatch.setattr(schedule, "remove", lambda paths: None)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    program = subprocess.Popen([sys.executable, helper.as_posix()])
+    try:
+        upgrade._destroy_sandbox(home)
+        assert program.wait(5) is not None and not home.exists()
+    finally:
+        program.kill()

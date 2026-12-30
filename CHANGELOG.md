@@ -4,6 +4,23 @@ SPDX-License-Identifier: GPL-3.0-or-later
 -->
 # Changelog
 
+## 0.1.0a11
+
+Released on 30 December 2026.
+
+- **Quicker answers from memory.** Looking something up takes much less time, above all once your memory has grown large, and
+  the assistant has less to read before it answers.
+- **What memory brings fits the message you just sent.** Before, from the second message of a chat on, it was looked up for the
+  message before.
+- **The assistant finds exact words in old chats sooner.** Its search in old chats was hidden behind extra steps; now it is
+  shown directly. When a fact isn't in memory, it looks there before it says that it doesn't know.
+- **Safer saving.** The memory database now waits until your data is really on the disk, so a power cut can't damage it as easily.
+- Summary pages about you and your projects are finished with AI models that think before they write. Some stayed empty before.
+- Before a new Hermes or Hindsight goes into rurbot, `rurbot sandbox` now also checks that it still knows every setting rurbot uses.
+- `rurbot sandbox` runs its tests on computers with a screen again. It stopped before them, because it missed the desktop app that
+  it leaves out on purpose.
+- On Windows, removing rurbot with all its data and `rurbot sandbox` now also delete files with very long paths.
+
 ## 0.1.0a10
 
 Released on 29 December 2026.

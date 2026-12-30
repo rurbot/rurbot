@@ -7,6 +7,8 @@ Costs a few thousand tokens. Used after install, before and after upgrades, and 
 
 from __future__ import annotations
 
+import json
+import re
 import secrets
 import time
 from typing import Any, Callable
@@ -14,7 +16,7 @@ from typing import Any, Callable
 from . import doctor, hermes
 from .memory import ops, server
 from .paths import Paths
-from .proc import say
+from .proc import RurbotError, run as run_program, say
 
 WORDS = ("amber", "basalt", "cobalt", "delta", "ember", "fjord", "garnet", "harbor", "indigo", "juniper",
          "krypton", "lagoon", "marble", "nebula", "onyx", "prairie", "quartz", "ripple", "sierra", "tundra")
@@ -31,6 +33,53 @@ def _wait_for(pred: Callable[[], bool], timeout: float = 180, interval: float = 
             return True
         time.sleep(interval)
     return False
+
+
+# Hindsight, its plugin and Hermes ignore a setting they don't know (any more) without a word. A new version could
+# switch off quick lookups or safe saving that way, so a candidate version is asked for every setting rurbot writes.
+_NOTICE_READS = """
+import json, os, sys
+E = type(os.environ); real = E.__getitem__; seen = set()
+E.__getitem__ = lambda s, k: (seen.add(k), real(s, k))[1]
+names = json.load(sys.stdin)
+from hindsight_api.config import HindsightConfig
+HindsightConfig.from_env().reranker_chain()  # the re-ranker's own settings are read only here
+print(json.dumps([n for n in names if n not in seen]))
+"""
+
+
+def unread_by_hindsight(paths: Paths) -> list[str]:
+    """Names in hindsight.env that Hindsight's own settings reader doesn't ask for."""
+    env = server.read_env(paths)
+    # its sign-in extension takes everything that starts with TENANT_, asked for by name or not
+    names = [k for k in env if k.startswith("HINDSIGHT_API_") and not k.startswith("HINDSIGHT_API_TENANT_")]
+    made_up = "HINDSIGHT_API_RURBOT_MADE_THIS_UP"
+    cp = run_program([server.venv_python(paths), "-c", _NOTICE_READS], env={**env, made_up: "1"}, check=False, capture=True,
+                     input_text=json.dumps([*names, made_up]), timeout=120)
+    if cp.returncode:
+        raise RurbotError(f"Hindsight's settings can't be read: {cp.stderr[-300:]}")
+    unread = json.loads(cp.stdout.strip().splitlines()[-1])
+    if made_up not in unread:
+        raise RurbotError("can't tell which settings Hindsight knows: it now reads all there are")
+    unread.remove(made_up)
+    return unread
+
+
+def unread_by_plugin(paths: Paths, st: dict[str, Any]) -> list[str]:
+    source = "\n".join(f.read_text(encoding="utf-8", errors="replace")
+                       for f in (paths.hermes_home / "plugins" / "hindsight").glob("*.py"))
+    return [k for k in hermes.plugin_config(paths, st) if not re.search(rf"""["']{k}["']""", source)]
+
+
+def unknown_to_hermes(paths: Paths, st: dict[str, Any]) -> list[str]:
+    out = hermes._hermes_py(paths, "import json\nfrom hermes_cli.config import DEFAULT_CONFIG as d, _validate_config_key as known\n"
+                            f"print(json.dumps([[k for k in {list(hermes.desired_settings(st))!r} if not known(k)[0]], "
+                            "d['tools']['tool_search']['defer']]))")
+    if not out:
+        raise RurbotError("Hermes couldn't be asked which settings it knows")
+    unknown, hidden = json.loads(out)
+    other = set(hidden) ^ {*hermes.HIDDEN_TOOLS, "session_search"}
+    return unknown + ([f"Hermes' own list of hidden tools differs in {', '.join(sorted(other))}"] if other else [])
 
 
 def quick(paths: Paths, st: dict[str, Any]) -> int:
@@ -95,6 +144,13 @@ def run(paths: Paths, st: dict[str, Any], include_forget: bool = True) -> int:
         out = hermes.oneshot(paths, "Reply with exactly the text RURBOT-OK and nothing else.", timeout=300)
         return "RURBOT-OK" in out, out[-120:]
     test("agent answers", answer)
+
+    def settings():
+        unknown = unread_by_hindsight(paths) + unread_by_plugin(paths, st) + unknown_to_hermes(paths, st)
+        if "fsync=on" not in (paths.hs_pgdata / "postmaster.opts").read_text(errors="replace"):
+            unknown.append("fsync (memory database)")
+        return not unknown, "every setting is still known" if not unknown else "no longer known: " + ", ".join(unknown)
+    test("settings: Hermes, Hindsight and its plugin know them", settings)
 
     def remember():
         hermes.oneshot(paths, f"Please remember this for the future: the codename of my test project is {code}. "

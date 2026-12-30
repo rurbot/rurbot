@@ -507,12 +507,13 @@ def _destroy_sandbox(home: Path) -> None:
     from .service import ServiceManager
     sp = Paths(home)
     mgr = ServiceManager(sp)
-    from .uninstall import SERVICES
+    from .uninstall import SERVICES, stop_leftover_processes
     for name in SERVICES:
         try:
             mgr.uninstall(name)
         except Exception:  # best effort
             pass
+    stop_leftover_processes(sp)  # Windows deletes no folder that a program still uses
     try:
         schedule.remove(sp)
     except Exception:

@@ -119,8 +119,8 @@ def usable_cores() -> float:
 
 
 def reranker(state: dict[str, Any]) -> str:
-    """Hindsight's re-ranker. The ONNX model adds ~10 s to each lookup on 1-2 cores (and ~1 GB of RAM) with the
-    same top answer in our tests, so such machines use plain rank fusion. `memory.reranker` overrides."""
+    """Hindsight's re-ranker. The ONNX model needs time and about 1 GB of RAM, so computers with 1-2 cores use plain
+    rank fusion. `memory.reranker` overrides."""
     choice = state["memory"].get("reranker", "auto")
     if choice in ("onnx", "rrf"):
         return choice
@@ -134,9 +134,18 @@ def build_env(paths: Paths, state: dict[str, Any], llm_api_key: str, tenant_key:
         "HINDSIGHT_API_PORT": str(m["port"]),
         # one embedded-Postgres instance per rurbot home (sandboxes get their own); port is picked automatically
         "HINDSIGHT_API_DATABASE_URL": f"pg0://hindsight:{dbpass.current(paths)}@{pg0_instance(paths)}"
-                                      f"?data_dir={windows.plain(paths.hs_pgdata).as_posix()}",
+                                      # pg0 leaves fsync off: a power cut could then damage the whole memory
+                                      f"?data_dir={windows.plain(paths.hs_pgdata).as_posix()}&fsync=on",
         "HINDSIGHT_API_EMBEDDINGS_PROVIDER": "onnx",
         "HINDSIGHT_API_RERANKER_PROVIDER": reranker(state),
+        # The re-ranker takes nearly all of a lookup's time. Upstream's 300 candidates in groups of 32 are too many for
+        # a normal PC once the memory has grown large.
+        "HINDSIGHT_API_RERANKER_MAX_CANDIDATES_LOW": "30",
+        "HINDSIGHT_API_RERANKER_MAX_CANDIDATES_MID": "60",
+        "HINDSIGHT_API_RERANKER_MAX_CANDIDATES_HIGH": "150",
+        "HINDSIGHT_API_RERANKER_ONNX_BATCH_SIZE": "4",
+        # AIs that think first need more than upstream's 1,024 tokens per step, or summary pages fail or stay empty
+        "HINDSIGHT_API_REFLECT_MAX_COMPLETION_TOKENS": "32768",
         "HINDSIGHT_API_TENANT_EXTENSION": "hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension",
         "HINDSIGHT_API_TENANT_API_KEY": tenant_key,
         "HINDSIGHT_API_ENABLE_BANK_LLM_HEALTH": "true",  # llm_problem() asks it
@@ -191,6 +200,9 @@ def configure(paths: Paths, state: dict[str, Any], llm_api_key: str | None = Non
     if key and memory_route(state)[0] is None and chosen_route(state)[0] is not None:
         # A budget pause is not a sign-out. The provider stays disabled until the pause ends.
         new["HINDSIGHT_API_LLM_API_KEY"] = key
+    from .. import hermes
+    if hermes.plugin_settings_file(paths).exists():
+        hermes.write_plugin_config(paths, state)  # its lowest score depends on the re-ranker
     if new == old:
         return False
     runner.write_env_file(paths.hs_env, new)
@@ -221,6 +233,10 @@ def ensure_running(paths: Paths, state: dict[str, Any], timeout: float = 900, re
         stop(paths)
         dbpass.settle(paths)
         configure(paths, state)
+    if _saves_unsafely(paths):
+        step("restarting the memory database, so that a power cut can't damage it")
+        ServiceManager(paths).stop(SERVICE)
+        stop_database(paths)
     if restart and ServiceManager(paths).is_running(SERVICE):
         step("restarting the memory server with its new settings")
         ServiceManager(paths).start(SERVICE)  # start = restart on every backend
@@ -268,7 +284,23 @@ def llm_problem(paths: Paths, state: dict[str, Any]) -> str:
 
 def stop(paths: Paths) -> None:
     ServiceManager(paths).stop(SERVICE)
-    if sys.platform == "win32" and (paths.hs_pgdata / "postmaster.pid").exists():
+    if sys.platform == "win32" and _database_runs(paths):
         # there the database goes on without the server, and its folder couldn't be moved or deleted
-        from .. import backup
-        run([backup.pg_bin("pg_ctl"), "stop", "-D", windows.plain(paths.hs_pgdata), "-m", "fast", "-w", "-t", "60"], check=False, quiet=True)
+        stop_database(paths)
+
+
+def stop_database(paths: Paths) -> None:
+    from .. import backup
+    run([backup.pg_bin("pg_ctl"), "stop", "-D", windows.plain(paths.hs_pgdata), "-m", "fast", "-w", "-t", "60"], check=False, quiet=True)
+
+
+def _database_runs(paths: Paths) -> bool:
+    return (paths.hs_pgdata / "postmaster.pid").exists()
+
+
+def _saves_unsafely(paths: Paths) -> bool:
+    """The database was started without fsync (rurbot up to 0.1.0a10). It can outlive the memory server, and a new
+    server goes on with a running one as it is. Postgres writes down the options it was started with."""
+    opts = paths.hs_pgdata / "postmaster.opts"
+    return ("fsync=on" in read_env(paths).get("HINDSIGHT_API_DATABASE_URL", "") and _database_runs(paths)
+            and opts.exists() and "fsync=on" not in opts.read_text(errors="replace"))

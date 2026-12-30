@@ -216,6 +216,8 @@ def checks(paths: Paths, st: dict[str, Any]) -> list[Check]:
         from . import desktop
         d = desktop.current(paths, st)
         if d is None:
+            if os.environ.get("RURBOT_SANDBOX"):
+                return "warn", "left out of this trial installation"
             if desktop.has_display() and desktop._source(b, st["hermes"]["commit"]) is not None:
                 # a desktop, and an app exists for this system: people expect the window, not a terminal
                 return "fail", "desktop app missing; repairing the installation puts it back"

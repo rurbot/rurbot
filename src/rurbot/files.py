@@ -35,7 +35,10 @@ def delete_folder(folder: Path) -> None:
         except OSError:
             pass
     handler = again if os.name == "nt" else lambda *_: None
-    shutil.rmtree(folder, **{"onexc" if sys.version_info >= (3, 12) else "onerror": handler})
+    target = os.path.abspath(folder)
+    if os.name == "nt" and not target.startswith("\\\\"):  # Hermes' own files can have paths over Windows' 260 characters
+        target = "\\\\?\\" + target
+    shutil.rmtree(target, **{"onexc" if sys.version_info >= (3, 12) else "onerror": handler})
 
 
 def wait_for(lock) -> None:

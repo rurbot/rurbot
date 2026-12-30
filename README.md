@@ -15,7 +15,7 @@ rurbot is a thin layer over open-source parts:
 - [Hindsight](https://github.com/vectorize-io/hindsight): long-term memory.
 - A memory folder you own: plain text files with their history in git.
 
-> **Early test version (0.1.0a10).** Try it with data you can afford to lose, and don't rely on it as
+> **Early test version (0.1.0a11).** Try it with data you can afford to lose, and don't rely on it as
 > your only copy of anything. Reviews before this release found ways to lose data and incomplete recovery. The ones
 > we know of are fixed or the feature is switched off, but there may be more. On Linux it was tested in fresh
 > containers, and one user so far has it on a physical computer. On Windows it was tested on one virtual computer
