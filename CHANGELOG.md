@@ -4,6 +4,14 @@ SPDX-License-Identifier: GPL-3.0-or-later
 -->
 # Changelog
 
+## 0.1.0a12
+
+Released on 1 January 2027.
+
+- **The installer shows how far it is.** A line at the bottom of the window has a bar, the percentage of the whole installation, what is
+  being done now and a running clock. Before, it could stand still for many minutes while it downloaded the memory or the assistant.
+  It also says at the start that about 2.5 GB are downloaded, and that you can go on using your computer.
+
 ## 0.1.0a11
 
 Released on 30 December 2026.

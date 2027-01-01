@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from . import __version__, backup, bundle as bundle_mod, datarepo, download, hermes, platform_info, proc
+from . import __version__, backup, bundle as bundle_mod, datarepo, download, hermes, platform_info, proc, progress
 from . import schedule, state as state_mod, windows
 from .memory import ops, server
 from .paths import Paths
@@ -178,7 +178,7 @@ def install_tools(paths: Paths, b: dict[str, Any]) -> None:
 PHASES = [
     ("check", "Checking this computer"),
     ("tools", "Getting the basic tools"),
-    ("memory", "Setting up memory (downloads about 600 MB the first time)"),
+    ("memory", "Setting up memory (downloads about 1.2 GB the first time)"),
     ("agent", "Installing the assistant"),
     ("app", "Getting the desktop app ready"),
     ("connect", "Connecting to your AI service"),
@@ -238,44 +238,53 @@ def run_install(opts: Options) -> int:
         st["memory"]["port"] = platform_info.pick_port(server.DEFAULT_PORT)
     state_mod.save(paths.state_file, st)
 
+    if not st["rurbot"].get("installed_at"):
+        say("\nrurbot downloads about 2.5 GB now. That takes a few minutes with fast internet and up to an hour with slow\n"
+            "internet. You can go on using your computer meanwhile: just leave this window open.")
     proc.phase("tools")
-    install_tools(paths, b)
+    with progress.step(paths, "tools", "Getting the basic tools"):
+        install_tools(paths, b)
     proc.phase("memory")
-    st["hindsight"]["version"] = server.install(paths, b)
-    restore_mod.reattach_database(paths)  # before the settings are written: they need its password
-    changed = server.configure(paths, st)
-    server.install_service(paths)
-    hs = server.ensure_running(paths, st, restart=changed)
-    datarepo.init(paths, st["user"]["name"], st["user"]["aliases"])
-    ok("memory repository ready at " + str(paths.data))
-    ops.ensure_bank(hs, st)
-    if st["rurbot"].get("installed_at") or restore_mod.kept_dir(paths).exists():
-        say(restore_mod.reconnect_memory(paths, st, hs))
+    with progress.step(paths, "engine", "Downloading the memory engine"):
+        st["hindsight"]["version"] = server.install(paths, b)
+    with progress.step(paths, "models", "Downloading the memory models"):
+        restore_mod.reattach_database(paths)  # before the settings are written: they need its password
+        changed = server.configure(paths, st)
+        server.install_service(paths)
+        hs = server.ensure_running(paths, st, restart=changed)
+        datarepo.init(paths, st["user"]["name"], st["user"]["aliases"])
+        ok("memory repository ready at " + str(paths.data))
+        ops.ensure_bank(hs, st)
+        if st["rurbot"].get("installed_at") or restore_mod.kept_dir(paths).exists():
+            say(restore_mod.reconnect_memory(paths, st, hs))
 
     proc.phase("agent")
-    st["hermes"]["commit"] = hermes.install(paths, b)
-    hermes.add_office_tools(paths)
-    st["hermes"]["tag"] = b["hermes"]["tag"]
-    n_skills = hermes.install_bundled_skills(paths)
-    if opts.allow_lan is not None:
-        st["network"]["allow_lan"] = opts.allow_lan
-    hermes.configure(paths, st, api_key=None, hindsight_key=server.tenant_key(paths))
-    hermes.install_memory_plugin(paths, b, st)
-    restore_mod.reattach_chats(paths)
-    hermes.write_soul(paths, st)
-    from . import packs, panel, selfmanage, spending
-    packs.refresh_installed(paths, st)
-    spending.refresh(paths, st)
-    selfmanage.install_guard(paths)
-    panel.after_update(paths, st, replaced)  # after all of the above, which the gateway reads when it starts
-    ok(f"{n_skills} rurbot skills available to the agent")
+    with progress.step(paths, "assistant", "Installing the assistant"):
+        st["hermes"]["commit"] = hermes.install(paths, b)
+        hermes.add_office_tools(paths)
+    with progress.step(paths, "settings", "Setting up the assistant"):
+        st["hermes"]["tag"] = b["hermes"]["tag"]
+        n_skills = hermes.install_bundled_skills(paths)
+        if opts.allow_lan is not None:
+            st["network"]["allow_lan"] = opts.allow_lan
+        hermes.configure(paths, st, api_key=None, hindsight_key=server.tenant_key(paths))
+        hermes.install_memory_plugin(paths, b, st)
+        restore_mod.reattach_chats(paths)
+        hermes.write_soul(paths, st)
+        from . import packs, panel, selfmanage, spending
+        packs.refresh_installed(paths, st)
+        spending.refresh(paths, st)
+        selfmanage.install_guard(paths)
+        panel.after_update(paths, st, replaced)  # after all of the above, which the gateway reads when it starts
+        ok(f"{n_skills} rurbot skills available to the agent")
 
     proc.phase("app")
     from . import desktop
-    try:
-        desktop.install(paths, b, st)
-    finally:
-        desktop.write_repair_entry(paths, st)  # even when the app couldn't be installed: that's when it's needed
+    with progress.step(paths, "app", "Installing the desktop app"):
+        try:
+            desktop.install(paths, b, st)
+        finally:
+            desktop.write_repair_entry(paths, st)  # even when the app couldn't be installed: that's when it's needed
 
     if opts.no_schedule:
         pass
@@ -304,19 +313,20 @@ def run_install(opts: Options) -> int:
         ops.seed_identity(server.client(paths, st), st, paths.wiki / "me" / "identity.md")
 
     proc.phase("finish")
-    datarepo.commit_all(paths, "rurbot: install")
-    install_packs(paths, st, choose_packs(st, opts))
-    state_mod.save(paths.state_file, st)
-    if st["backup"]["enabled"]:
-        backup.init(paths, st)
-    if st["backup"]["enabled"] and not os.environ.get("RURBOT_RESTORING"):  # restore backs up after its checks
-        try:
-            v = backup.first_backup(paths, st)
-            ok(f"first backup {v['snapshot']} made and checked" + ("" if v["complete"] else " (partial)"))
-        except Exception as exc:  # noqa: BLE001  (doctor reports it; the nightly job tries again)
-            warn(f"the first backup failed: {exc}")
-    from . import doctor
-    failures = doctor.report(paths, st)
+    with progress.step(paths, "finish", "Finishing and checking everything"):
+        datarepo.commit_all(paths, "rurbot: install")
+        install_packs(paths, st, choose_packs(st, opts))
+        state_mod.save(paths.state_file, st)
+        if st["backup"]["enabled"]:
+            backup.init(paths, st)
+        if st["backup"]["enabled"] and not os.environ.get("RURBOT_RESTORING"):  # restore backs up after its checks
+            try:
+                v = backup.first_backup(paths, st)
+                ok(f"first backup {v['snapshot']} made and checked" + ("" if v["complete"] else " (partial)"))
+            except Exception as exc:  # noqa: BLE001  (doctor reports it; the nightly job tries again)
+                warn(f"the first backup failed: {exc}")
+        from . import doctor
+        failures = doctor.report(paths, st)
     proc.event("installed", failures=failures, provider=st["model"].get("provider", ""))
     if failures:
         warn(f"install finished with {failures} failing check(s); see `rurbot doctor`")

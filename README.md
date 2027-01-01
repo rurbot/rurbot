@@ -15,11 +15,11 @@ rurbot is a thin layer over open-source parts:
 - [Hindsight](https://github.com/vectorize-io/hindsight): long-term memory.
 - A memory folder you own: plain text files with their history in git.
 
-> **Early test version (0.1.0a11).** Try it with data you can afford to lose, and don't rely on it as
+> **Early test version (0.1.0a12).** Try it with data you can afford to lose, and don't rely on it as
 > your only copy of anything. Reviews before this release found ways to lose data and incomplete recovery. The ones
-> we know of are fixed or the feature is switched off, but there may be more. On Linux it was tested in fresh
-> containers, and one user so far has it on a physical computer. On Windows it was tested on one virtual computer
-> (see [Known limits](#known-limits)).
+> we know of are fixed or the feature is switched off, but there may be more. On Linux it got its full tests
+> in fresh containers, on Windows on one virtual computer. The installation was also tried on several other Linux and
+> Windows computers (see [Known limits](#known-limits)).
 
 ## Install
 
@@ -75,13 +75,14 @@ end you find **rurbot** and **rurbot Repair** in the Start menu. The app isn't s
 unknown publisher when it first opens.
 
 ### What you need
-- **Linux** on a normal PC (x86_64). Tested on Ubuntu 24.04; one user has it on Linux Mint 27. ARM64 has download entries but is untested.
+- **Linux** on a normal PC (x86_64). Tested on Ubuntu 24.04, and used on Linux Mint 27. ARM64 has download entries but is untested.
   It needs Linux version 6.2 or newer (the "kernel"; `uname -r` shows it). On an older one the assistant can talk,
   but it cannot run any commands.
 - **or Windows 11**, version 22H2 or newer, on an Intel or AMD processor. Windows 10 and ARM computers are not
   supported.
 - 8 GB of free disk space (about 6 GB if you leave out the voice pack). A repair of an existing install needs 2 GB.
-- An internet connection, and an AI service: a subscription, a paid or free API key, or a local model.
+- An internet connection, and an AI service: a subscription, a paid or free API key, or a local model. The
+  installation downloads about 2.5 GB. It shows how far it is, in percent.
 
 **The desktop app** is installed too (a download of about 150 MB on Linux and 180 MB on Windows). The first time it
 opens on Linux, your system may ask for your password once, so that the app can run with its protection switched on.
@@ -323,11 +324,11 @@ One user has rurbot on a physical computer with Linux Mint 27: the installation,
 problems reported from there have been fixed (see the [changelog](CHANGELOG.md)). The fixes themselves were tested in
 containers. 0.1.0a8 also worked on another physical Linux computer, with a ChatGPT account.
 
-On **Windows 11** everything so far was tested on one virtual computer: installing, updating, going back to the version
-before, uninstalling, the app, memory, backup and restore, the nightly job, restarting the computer, rurbot Repair, and the
-packs `search`, `browser`, `voice`, `lang-bg`, `coding`, `sysadmin` and `always-on`. `computer-use` was only installed. Not
-tried there: a physical computer, a microphone, `local-models`, `model-gateway`, `evolve`, and antivirus programs other than
-Windows' own.
+On **Windows 11** the installation was tried on several computers. Everything else was tested on one virtual computer:
+updating, going back to the version before, uninstalling, the app, memory, backup and restore, the nightly job, restarting
+the computer, rurbot Repair, and the packs `search`, `browser`, `voice`, `lang-bg`, `coding`, `sysadmin` and `always-on`.
+`computer-use` was only installed. Not tried there: a microphone, `local-models`, `model-gateway`, `evolve`, and antivirus
+programs other than Windows' own.
 
 **Not tested on Linux:** the app's password prompt, the nightly job and a restart on a physical computer (they were tested on a
 virtual one, with the XFCE desktop), GNOME and Wayland, a microphone, other Linux distributions, ARM64, and first-time users working alone.

@@ -154,3 +154,8 @@ def test_a_setting_that_the_plugin_no_longer_reads_is_named(home):
     keys = [k for k in hermes.plugin_config(paths, st) if k != "recall_sync"]
     (plugin / "__init__.py").write_text("\n".join(f'cfg.get("{k}")' for k in keys) + '\n# recall_sync is gone\n')
     assert conformance.unread_by_plugin(paths, st) == ["recall_sync"]
+
+
+def test_the_models_arrive_where_the_progress_can_be_seen(home):
+    """Hugging Face's Xet downloader writes a file only at its end: the installer stood at one number for minutes."""
+    assert server.build_env(*home, "", "t")["HF_HUB_DISABLE_XET"] == "1"

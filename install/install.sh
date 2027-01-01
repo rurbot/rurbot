@@ -57,8 +57,7 @@ if ! command -v uv >/dev/null 2>&1; then
 fi
 command -v uv >/dev/null 2>&1 || die "uv installation failed"
 
-say "→ installing the rurbot command"
-uv tool install --quiet --force --python 3.12 "$SOURCE"
+busy "installing the rurbot command" uv tool install --quiet --force --python 3.12 "$SOURCE"
 RURBOT="$HOME/.local/bin/rurbot"
 [ -x "$RURBOT" ] || RURBOT="$(command -v rurbot || true)"
 [ -n "$RURBOT" ] && [ -x "$RURBOT" ] || die "the rurbot command was not installed"
@@ -88,6 +87,23 @@ check_space() {
 
 say() { printf '%s\n' "$*"; }
 die() { printf '✗ %s\n' "$*" >&2; exit 1; }
+
+busy() {  # busy TEXT COMMAND...: in a terminal with a clock, because a slow download looks stuck without one
+  local text="$1" start=$SECONDS clock="" said="" code=0
+  shift
+  if [ -t 1 ]; then
+    while kill -0 $$ 2>/dev/null; do   # ends with the installer, also after Ctrl-C
+      printf '\r→ %s  %d:%02d' "$text" $(((SECONDS - start) / 60)) $(((SECONDS - start) % 60)); sleep 1
+    done &
+    clock=$!
+  else
+    say "→ $text"
+  fi
+  said="$("$@" 2>&1)" || code=$?
+  if [ -n "$clock" ]; then kill "$clock"; wait "$clock" 2>/dev/null || true; printf '\n'; fi
+  [ -z "$said" ] || say "$said" >&2
+  return "$code"
+}
 
 fetch() {  # fetch URL FILE
   if command -v curl >/dev/null 2>&1; then
@@ -133,10 +149,10 @@ install_uv() {
     uv-aarch64-apple-darwin) sum=9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1 ;;
     *) die "no uv build for $name" ;;
   esac
-  say "→ installing uv $UV_VERSION (Python package manager)"
   local tmp
   tmp="$(mktemp -d)"
-  fetch "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/$name.tar.gz" "$tmp/uv.tgz" \
+  busy "installing uv $UV_VERSION (Python package manager)" \
+    fetch "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/$name.tar.gz" "$tmp/uv.tgz" \
     || { rm -rf "$tmp"; die "couldn't download uv (check the internet connection)"; }
   local got
   if command -v sha256sum >/dev/null 2>&1; then got="$(sha256sum "$tmp/uv.tgz" | cut -d' ' -f1)"

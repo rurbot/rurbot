@@ -55,14 +55,15 @@ $Repository = "rurbot/rurbot"
       $tools = Join-Path $rurbotHome "hermes\tools"
       $git = Join-Path $tools $GitFolder
       if (-not (Test-Path "$git\cmd\git.exe")) {
-        Write-Host "-> installing Git (keeps the history of your memory files; about 60 MB)"
-        Get-Verified $GitUrl $GitSum "$temp\git.7z.exe"
-        New-Item -ItemType Directory -Force $tools | Out-Null
-        $new = Join-Path $tools ".staging-git-rurbot-$PID"
-        $p = Start-Process "$temp\git.7z.exe" -ArgumentList "-o`"$new`"", "-y" -PassThru -Wait
-        if ($p.ExitCode -or -not (Test-Path "$new\cmd\git.exe")) { throw "couldn't unpack Git (code $($p.ExitCode)); an antivirus program may have stopped it" }
-        for ($i = 1; ; $i++) {   # the antivirus may still be reading the new files
-          try { [IO.Directory]::Move($new, $git); break } catch { if ($i -ge 8) { throw }; Start-Sleep -Seconds $i }
+        Show-Busy "installing Git (keeps the history of your memory files; about 60 MB)" {
+          Get-Verified $GitUrl $GitSum "$temp\git.7z.exe"
+          New-Item -ItemType Directory -Force $tools | Out-Null
+          $new = Join-Path $tools ".staging-git-rurbot-$PID"
+          $p = Start-Process "$temp\git.7z.exe" -ArgumentList "-o`"$new`"", "-y" -PassThru -Wait
+          if ($p.ExitCode -or -not (Test-Path "$new\cmd\git.exe")) { throw "couldn't unpack Git (code $($p.ExitCode)); an antivirus program may have stopped it" }
+          for ($i = 1; ; $i++) {   # the antivirus may still be reading the new files
+            try { [IO.Directory]::Move($new, $git); break } catch { if ($i -ge 8) { throw }; Start-Sleep -Seconds $i }
+          }
         }
       }
       $env:Path = "$git\cmd;$env:Path"
@@ -71,8 +72,9 @@ $Repository = "rurbot/rurbot"
     $localBin = Join-Path $env:USERPROFILE ".local\bin"
     $env:Path = "$localBin;$env:Path"
     if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
-      Write-Host "-> installing uv $UvVersion (Python package manager)"
-      Get-Verified "https://github.com/astral-sh/uv/releases/download/$UvVersion/uv-x86_64-pc-windows-msvc.zip" $UvSum "$temp\uv.zip"
+      Show-Busy "installing uv $UvVersion (Python package manager)" {
+        Get-Verified "https://github.com/astral-sh/uv/releases/download/$UvVersion/uv-x86_64-pc-windows-msvc.zip" $UvSum "$temp\uv.zip"
+      }
       Expand-Archive "$temp\uv.zip" "$temp\uv" -Force
       New-Item -ItemType Directory -Force $localBin | Out-Null
       Get-ChildItem "$temp\uv" -Recurse -Include uv.exe, uvx.exe | Copy-Item -Destination $localBin -Force
@@ -81,7 +83,6 @@ $Repository = "rurbot/rurbot"
     Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
   }
 
-  Write-Host "-> installing the rurbot command"
   # A rurbot that is already here runs in the background. Windows lets its files be moved, but not replaced.
   $letters = [Console]::OutputEncoding   # uv writes UTF-8; Windows PowerShell expects the old code page
   try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
@@ -96,7 +97,9 @@ $Repository = "rurbot/rurbot"
       $moved += $old
     }
   }
-  uv tool install --quiet --force --python 3.12 $Source
+  Show-Busy "installing the rurbot command" {
+    uv tool install --quiet --force --python 3.12 $Source
+  }
   if ($LASTEXITCODE) {
     foreach ($old in $moved) {   # the one from before goes on working
       Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
@@ -111,6 +114,21 @@ $Repository = "rurbot/rurbot"
 
   $env:RURBOT_SOURCE = $Source   # remembered for `rurbot update`
   & $rurbot install @Rest
+}
+
+# Says what it does, with a clock: without one, a slow download looks stuck
+function Show-Busy([string]$Text, [scriptblock]$Work) {
+  if ([Console]::IsOutputRedirected) { Write-Host "-> $Text"; & $Work; return }
+  $clock = [PowerShell]::Create().AddScript({
+    param($text)
+    $since = [Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+      [Console]::Write("`r-> {0}  {1}:{2:00}", $text, [Math]::Floor($since.Elapsed.TotalMinutes), $since.Elapsed.Seconds)
+      Start-Sleep -Seconds 1
+    }
+  }).AddArgument($Text)
+  $null = $clock.BeginInvoke()
+  try { & $Work } finally { $clock.Stop(); $clock.Dispose(); [Console]::WriteLine() }
 }
 
 function Get-Verified([string]$Url, [string]$Sum, [string]$File) {

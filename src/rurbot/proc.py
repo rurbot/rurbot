@@ -23,6 +23,9 @@ _LOG: Path | None = None
 _JSON = False  # machine-readable progress for the graphical Setup (one JSON object per line)
 
 
+out = print  # progress.py puts its own here while it shows a live line
+
+
 def set_json(on: bool) -> None:
     global _JSON
     _JSON = on
@@ -73,7 +76,7 @@ def say(msg: str) -> None:
     if _JSON:
         event("say", text=msg)
         return
-    print(msg, flush=True)
+    out(msg, flush=True)
     log(msg)
 
 
@@ -95,7 +98,7 @@ def warn(msg: str) -> None:
     if _JSON:
         event("warn", text=msg)
         return
-    print(f"⚠ {msg}", file=sys.stderr, flush=True)
+    out(f"⚠ {msg}", file=sys.stderr, flush=True)
     log(f"WARN {msg}")
 
 

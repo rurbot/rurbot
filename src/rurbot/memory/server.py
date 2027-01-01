@@ -61,7 +61,7 @@ def install(paths: Paths, bundle: dict[str, Any]) -> str:
         ok(f"memory engine Hindsight {want} already installed")
         return want
     uv = uv_bin()
-    step(f"installing memory engine Hindsight {want} (ONNX build, no GPU libraries); this can take several minutes")
+    step(f"installing memory engine Hindsight {want} (ONNX build, no GPU libraries); about 500 MB to download")
     if not venv_python(paths).exists():
         run([uv, "venv", "--python", hs["python"], str(paths.hs_venv)], quiet=True)
         windows.python_finds_runtime(paths, venv_python(paths))
@@ -150,6 +150,7 @@ def build_env(paths: Paths, state: dict[str, Any], llm_api_key: str, tenant_key:
         "HINDSIGHT_API_TENANT_API_KEY": tenant_key,
         "HINDSIGHT_API_ENABLE_BANK_LLM_HEALTH": "true",  # llm_problem() asks it
         "HF_HOME": (paths.hindsight / "models").as_posix(),
+        "HF_HUB_DISABLE_XET": "1",  # it writes a model only at its end, so the installer couldn't show any progress
         **runner.NO_USAGE_REPORTS,
         **windows.postgres_env(),
     }
@@ -250,7 +251,7 @@ def ensure_running(paths: Paths, state: dict[str, Any], timeout: float = 900, re
         mgr.install(service_spec(paths), start=False)
     if mgr.is_running(SERVICE) and hs.wait_healthy(timeout=min(timeout, 180)):
         return hs  # it was still starting up; don't restart it
-    step("starting the memory server (first start downloads ~600 MB of local models)")
+    step("starting the memory server (the first start downloads about 650 MB of local models)")
     mgr.start(SERVICE)
     if not hs.wait_healthy(timeout=timeout):
         log = paths.hindsight / "logs" / "api.log"

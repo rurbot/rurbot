@@ -106,7 +106,7 @@ def install(paths: Paths, bundle: dict[str, Any]) -> str:
         own_updates(paths, False)
         ok(f"Hermes Agent {h['tag']} already installed")
         return h["commit"]
-    step(f"installing Hermes Agent {h['tag']} (official installer, pinned to {h['commit'][:10]}); this can take 5 to 20 minutes")
+    step(f"installing Hermes Agent {h['tag']} (official installer, pinned to {h['commit'][:10]}); about 900 MB to download")
     cache = paths.home / "cache"
     before, user_path = snapshot_shims(), windows.user_path()
     own_updates(paths, True)
