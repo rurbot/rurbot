@@ -70,6 +70,29 @@ def test_hindsight_env_for_each_kind():
     assert env["HINDSIGHT_API_LLM_API_KEY"] == "not-needed"
 
 
+def test_memory_talks_to_ollama_like_the_chat_does():
+    """Hindsight's own way for Ollama asks for another batch size than the chat: Ollama then loads the model again."""
+    env = providers.hindsight_llm_env(providers.get("ollama"), "qwen3", "http://127.0.0.1:11434/v1")
+    assert env["HINDSIGHT_API_LLM_PROVIDER"] == "openai"
+    assert env["HINDSIGHT_API_LLM_BASE_URL"] == "http://127.0.0.1:11434/v1"
+    assert env["HINDSIGHT_API_LLM_OPENAI_COMPATIBLE_ENFORCE_SCHEMA"] == "true"  # Ollama forces the form of the answer
+    assert env["HINDSIGHT_API_LLM_REASONING_EFFORT"] == "none"  # as Hindsight's own way does
+    for other in ("lmstudio", "xai", "opencode-go"):
+        assert "HINDSIGHT_API_LLM_REASONING_EFFORT" not in providers.hindsight_llm_env(providers.get(other), "m", api_key="k")
+
+
+@pytest.mark.parametrize("local", ["ollama", "lmstudio"])
+def test_memory_gives_a_model_on_this_computer_time_and_one_request_at_once(local):
+    """It answers one after the other. With 32 at once and two minutes for each, those that only waited were given up
+    and sent again, and the chat waited behind them."""
+    env = providers.hindsight_llm_env(providers.get(local), "qwen3")
+    assert env["HINDSIGHT_API_LLM_MAX_CONCURRENT"] == "1"
+    assert int(env["HINDSIGHT_API_LLM_TIMEOUT"]) >= 600
+    assert int(env["HINDSIGHT_API_REFLECT_WALL_TIMEOUT"]) >= 3600  # a whole summary page, waiting included
+    online = providers.hindsight_llm_env(providers.get("opencode-go"), "m", api_key="k")
+    assert "HINDSIGHT_API_LLM_MAX_CONCURRENT" not in online and "HINDSIGHT_API_LLM_TIMEOUT" not in online
+
+
 def test_memory_uses_the_main_service_by_default():
     from rurbot import setup
     opts = setup.SetupOptions(non_interactive=True)

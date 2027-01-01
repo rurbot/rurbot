@@ -192,6 +192,18 @@ def hindsight_llm_env(p: Provider, model: str, base_url: str = "", api_key: str 
         env["HINDSIGHT_API_LLM_API_KEY"] = api_key
     elif p.local:
         env["HINDSIGHT_API_LLM_API_KEY"] = "not-needed"
+    if p.local:
+        # One model on this computer answers one request after the other. Hindsight would send up to 32 at once and give
+        # each up after two minutes, even one that only waited, then send it again: the chat waits behind all of them.
+        env["HINDSIGHT_API_LLM_MAX_CONCURRENT"] = "1"
+        env["HINDSIGHT_API_LLM_TIMEOUT"] = "900"
+        env["HINDSIGHT_API_REFLECT_WALL_TIMEOUT"] = "7200"  # a whole summary page; five minutes include the waiting
+    if p.id == "ollama":
+        # Hindsight's own way for Ollama always asks for batches of 512. Ollama had chosen larger ones for the chat, so
+        # it loads the model again, and the chat's next message waits until the whole conversation is read again. Over
+        # the address the chat uses too, neither asks for a size. Hindsight's own way doesn't let the model think either.
+        env["HINDSIGHT_API_LLM_OPENAI_COMPATIBLE_ENFORCE_SCHEMA"] = "true"
+        env["HINDSIGHT_API_LLM_REASONING_EFFORT"] = "none"
     return env
 
 

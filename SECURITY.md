@@ -15,7 +15,7 @@ and described in [CHANGELOG.md](CHANGELOG.md) once users have had time to update
 
 ## Supported versions
 
-rurbot is in alpha (0.1.0a12). It has had more testing on Linux than on Windows. Only the latest release on the `stable` branch gets fixes.
+rurbot is in alpha (0.1.0a13). It has had more testing on Linux than on Windows. Only the latest release on the `stable` branch gets fixes.
 
 ## What rurbot does and doesn't protect against
 

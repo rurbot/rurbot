@@ -4,6 +4,19 @@ SPDX-License-Identifier: GPL-3.0-or-later
 -->
 # Changelog
 
+## 0.1.0a13
+
+Released on 2 January 2027.
+
+- **Much shorter waits when Ollama does both chat and memory.** After each pause, memory made Ollama load the model a second time, and
+  your next message had to wait until the whole conversation was read again. That no longer happens. On a computer without a good
+  graphics card, the first message after a pause can still take several minutes.
+- **Memory is patient with a model on your own computer** (Ollama, LM Studio). It sends one request at a time and waits up to 15
+  minutes for the answer. Before, it gave up after two minutes and started again.
+- **The README explains the one setting that Ollama needs:** a larger context window. Without it, Ollama leaves out a large part of
+  the assistant's instructions.
+- **A problem report says how long each step of the installation took**, so that we can see where a slow one lost its time.
+
 ## 0.1.0a12
 
 Released on 1 January 2027.

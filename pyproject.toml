@@ -1,6 +1,6 @@
 [project]
 name = "rurbot"
-version = "0.1.0a12"
+version = "0.1.0a13"
 description = "Long-term personal AI agent: a thin, swappable layer over Hermes Agent and Hindsight with an owned memory substrate"
 readme = "README.md"
 requires-python = ">=3.11"

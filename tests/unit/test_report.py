@@ -11,7 +11,7 @@ import urllib.parse
 
 import pytest
 
-from rurbot import doctor, release, report, state as state_mod
+from rurbot import doctor, progress, release, report, state as state_mod
 from rurbot.paths import Paths
 from rurbot.proc import RurbotError
 
@@ -48,6 +48,21 @@ def test_a_report_has_the_version_system_health_and_the_end_of_the_logs(paths):
     assert "The app stays grey" in text and f"rurbot {__version__}" in text
     assert "✗ backup" in text and "✓ tools" in text
     assert "line 499" in text and "line 100\n" not in text
+
+
+def test_a_slow_installation_shows_how_long_each_step_took(paths):
+    def run(day, seconds):
+        return [f"{day}T10:0{n}:00Z progress: {name} added {n}00 MB in {seconds + n} s"
+                for n, name in enumerate(progress.STEPS)]
+    log = [*run("2026-12-30", 10), *run("2027-01-01", 900), "2027-01-01T10:08:00Z progress: my diary added 1 MB in 1 s today"]
+    log += ["2027-01-01T10:09:00Z what an installer wrote"] * 8_000  # far more than the end that is read of other logs
+    (paths.logs / "install.log").write_text("\n".join(log))
+    part = report._section(build(paths), "How long each step of the installation took")
+    assert part.splitlines() == run("2027-01-01", 900)  # the newest installation, and nothing that only looks like it
+
+
+def test_without_an_installation_log_there_are_no_step_times(paths):
+    assert "How long each step" not in build(paths)
 
 
 def test_it_leaves_out_names_places_addresses_and_keys(paths):

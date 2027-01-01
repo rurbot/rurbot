@@ -15,7 +15,7 @@ rurbot is a thin layer over open-source parts:
 - [Hindsight](https://github.com/vectorize-io/hindsight): long-term memory.
 - A memory folder you own: plain text files with their history in git.
 
-> **Early test version (0.1.0a12).** Try it with data you can afford to lose, and don't rely on it as
+> **Early test version (0.1.0a13).** Try it with data you can afford to lose, and don't rely on it as
 > your only copy of anything. Reviews before this release found ways to lose data and incomplete recovery. The ones
 > we know of are fixed or the feature is switched off, but there may be more. On Linux it got its full tests
 > in fresh containers, on Windows on one virtual computer. The installation was also tried on several other Linux and
@@ -81,8 +81,9 @@ unknown publisher when it first opens.
 - **or Windows 11**, version 22H2 or newer, on an Intel or AMD processor. Windows 10 and ARM computers are not
   supported.
 - 8 GB of free disk space (about 6 GB if you leave out the voice pack). A repair of an existing install needs 2 GB.
-- An internet connection, and an AI service: a subscription, a paid or free API key, or a local model. The
-  installation downloads about 2.5 GB. It shows how far it is, in percent.
+- An internet connection, and an AI service: a subscription, a paid or free API key, or a local model (with Ollama,
+  [change one setting first](#if-you-use-ollama)). The installation downloads about 2.5 GB. It shows how far it is, in
+  percent.
 
 **The desktop app** is installed too (a download of about 150 MB on Linux and 180 MB on Windows). The first time it
 opens on Linux, your system may ask for your password once, so that the app can run with its protection switched on.
@@ -92,6 +93,28 @@ is for setup and fixes.
 rurbot keeps its files in `~/.rurbot`. It also puts the `rurbot` command in `~/.local/bin`, keeps its database
 program in `~/.pg0`, and adds a nightly job and menu entries. The assistant's own working folder is
 `rurbot-files` in your home folder. A Hermes you already had in `~/.hermes` is left alone.
+
+### If you use Ollama
+
+**Make Ollama's context window larger before you choose it in rurbot.** The window is how much text the AI can read at
+once. rurbot needs at least 64,000 tokens. Ollama sets 4,096 on most PCs, and 32,768 with a graphics card of 24 GB. With
+a window that is too small, Ollama leaves out a large part of the assistant's instructions and memories without telling
+you, and the answers make little sense.
+
+- **In the Ollama app** (Windows): open its settings and move the slider "Context length" to at least 64k.
+- **On Linux**, where Ollama runs in the background, enter this in a terminal. It asks for your password:
+
+  ```bash
+  sudo mkdir -p /etc/systemd/system/ollama.service.d
+  printf '[Service]\nEnvironment="OLLAMA_CONTEXT_LENGTH=65536"\n' | sudo tee /etc/systemd/system/ollama.service.d/context.conf
+  sudo systemctl daemon-reload && sudo systemctl restart ollama
+  ```
+
+To check it, ask rurbot something and then enter `ollama ps` in a terminal: the column `CONTEXT` must show 64000 or more.
+
+A larger window needs more memory. If Ollama becomes very slow or the model doesn't start, choose a smaller model. The
+model itself must be able to read that much too; rurbot tells you if it can't. Without a good graphics card, the first
+answer after a pause can take several minutes.
 
 ### For technical users
 

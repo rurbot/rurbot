@@ -21,7 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from . import __version__, platform_info, redact, release, state as state_mod
+from . import __version__, platform_info, progress, redact, release, state as state_mod
 from .paths import Paths
 from .proc import RurbotError
 
@@ -39,6 +39,7 @@ _IPV4 = re.compile(r"(?<![\d.])(?!127\.|0\.0\.0\.0)(?:\d{1,3}\.){3}\d{1,3}(?![\d
 _IPV6 = re.compile(r"(?<![\w:])(?=[0-9a-f:]*::|(?:[0-9a-f]{1,4}:){5})[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}(?![\w:])", re.I)
 
 _LOGGED = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ (.*)")  # as proc.log writes it
+_STEP = re.compile(r"^\S+Z progress: \w+ added \d+ MB in \d+ s$")  # as progress.step writes it
 _TEXT = re.compile(r"( -[zqc]| --name| --message)(?= ).*")
 _RECORD = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\S* (\w+) +(?:\[[^\]]*\] +)?([\w.]+): ?(.*)")
 _FRAME = re.compile(r'^\s+File "([^"]+)", line (\d+), in (\S+)')
@@ -106,6 +107,14 @@ def _tail(f: Path, lines: int) -> list[str]:
         if show and ln.strip() and not re.search(r'^\{"type"|\[(?:memory-)?signin\]', ln):
             keep.append(ln[:400])
     return keep[-lines:]
+
+
+def _steps(f: Path) -> list[str]:
+    """What each step of the newest installation downloaded and how long it took: far above the end of the log."""
+    if not f.is_file():
+        return []
+    with f.open(encoding="utf-8", errors="replace") as fh:
+        return [ln.rstrip("\n") for ln in fh if _STEP.match(ln)][-len(progress.STEPS):]
 
 
 def hermes_errors(text: str, most: int = 40) -> list[str]:
@@ -195,6 +204,7 @@ def build(paths: Paths, said: str = "") -> str:
         ("System", lambda: _about(paths, st)),
         ("Health check", lambda: _health(paths, st)),
         ("Last action in Repair or on the rurbot page", lambda: _last_job(paths)),
+        ("How long each step of the installation took", lambda: _steps(paths.logs / "install.log")),
         ("End of the installation log", lambda: _tail(paths.logs / "install.log", 60)),
         ("End of the AI service setup log", lambda: _tail(paths.logs / "setup.log", 30)),
         ("End of the newest pack log", lambda: _newest_pack_log(paths)),
